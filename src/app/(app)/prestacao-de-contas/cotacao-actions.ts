@@ -17,34 +17,35 @@ async function exigirEquipe(supabase: any): Promise<string | null> {
   return null;
 }
 
-/** Anexa um orçamento/cotação (proposta de fornecedor) no nível do serviço (rúbrica). */
-export async function anexarCotacao(formData: FormData): Promise<{ error: string | null }> {
-  const programaId = String(formData.get("programaId") || "");
-  const rubricaId = String(formData.get("rubricaId") || "");
-  const file = formData.get("arquivo") as File | null;
-  if (!programaId || !rubricaId) return { error: "Rúbrica não informada." };
-  if (!file || file.size === 0) return { error: "Anexe o arquivo da cotação." };
-  if (file.size > 25 * 1024 * 1024) return { error: "Arquivo acima de 25 MB." };
-
+/**
+ * Prepara o upload da cotação: devolve uma URL assinada para o navegador subir o arquivo DIRETO no
+ * Storage (sem passar pelo servidor — evita o limite de ~4,5 MB de corpo da Vercel). O nome vira
+ * chave ASCII-segura aqui. Depois o cliente chama `registrarCotacao` para gravar o registro.
+ */
+export async function prepararCotacao(programaId: string, rubricaId: string, nomeArquivo: string): Promise<{ caminho: string; token: string } | { error: string }> {
   const supabase = await createClient();
   const erro = await exigirEquipe(supabase);
   if (erro) return { error: erro };
+  if (!programaId || !rubricaId) return { error: "Rúbrica não informada." };
+  const admin = createAdminClient();
+  const nome = nomeArquivoSeguro(nomeArquivo || "cotacao");
+  const caminho = `cotacoes/${rubricaId}/${Date.now()}-${nome}`;
+  const { data, error } = await admin.storage.from(BUCKET).createSignedUploadUrl(caminho);
+  if (error || !data) { console.error("prepararCotacao:", error); return { error: "Não consegui preparar o upload da cotação." }; }
+  return { caminho: data.path, token: data.token };
+}
 
+/** Grava o registro da cotação depois que o navegador subiu o arquivo via URL assinada. */
+export async function registrarCotacao(programaId: string, rubricaId: string, caminho: string, nomeArquivo: string, mime: string | null): Promise<{ error: string | null }> {
+  const supabase = await createClient();
+  const erro = await exigirEquipe(supabase);
+  if (erro) return { error: erro };
+  if (!programaId || !rubricaId || !caminho) return { error: "Dados da cotação incompletos." };
   const admin = createAdminClient();
   const { data: { user } } = await supabase.auth.getUser();
-  const nome = nomeArquivoSeguro(file.name || "cotacao");
-  const caminho = `cotacoes/${rubricaId}/${Date.now()}-${nome}`;
-  const { error: upErro } = await admin.storage.from(BUCKET).upload(caminho, file, { contentType: file.type || "application/octet-stream" });
-  if (upErro) {
-    console.error("anexarCotacao upload falhou:", upErro);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const det = (upErro as any)?.message || (upErro as any)?.error || "erro desconhecido";
-    return { error: `Não consegui subir a cotação: ${det}` };
-  }
-
   const { error } = await admin.from("programa_rubrica_anexos").insert({
     programa_id: programaId, rubrica_id: rubricaId, tipo: "cotacao",
-    caminho, nome, mime: file.type || null, criado_por: user?.id ?? null,
+    caminho, nome: nomeArquivoSeguro(nomeArquivo || "cotacao"), mime, criado_por: user?.id ?? null,
   });
   if (error) { await admin.storage.from(BUCKET).remove([caminho]); return { error: "Subi o arquivo mas não consegui registrar a cotação." }; }
   revalidatePath("/prestacao-de-contas");

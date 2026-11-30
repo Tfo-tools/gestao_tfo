@@ -42,6 +42,9 @@ export type AtividadeBarra = {
   pendentes: string[]; // YYYY-MM sem entrega confirmada (marcadores pendentes)
   rubricas: RubricaDaAtividade[];
   totalEntregas: number; // entregas confirmadas na atividade
+  /** Predecessoras (finish-to-start): esta atividade depende delas. `critical` marca a aresta do
+   * caminho crítico (a sequência de maior duração que não pode atrasar). */
+  dependeDe: { id: string; codigo: string; critical: boolean }[];
 };
 
 /** Corte Parcial/Final da prestação (fonte: cronograma_prestação de contas.pdf — Termo de Outorga). */
@@ -94,7 +97,7 @@ export async function carregarCronogramaEntregas(
 ): Promise<CronogramaEntregas> {
   const admin = createAdminClient();
 
-  const [{ data: programa }, atividadesRes, vincRes, { data: rubricasRaw }, { data: linhasRaw }, { data: despesasRaw }, entregasRes] = await Promise.all([
+  const [{ data: programa }, atividadesRes, vincRes, { data: rubricasRaw }, { data: linhasRaw }, { data: despesasRaw }, entregasRes, depsRes] = await Promise.all([
     supabase.from("programas_investimento").select("valor_subvencao, data_inicio_vigencia").eq("id", programaId).maybeSingle(),
     admin.from("programa_atividades").select("id, codigo, nome, responsavel, data_inicio, data_fim, ordem").eq("programa_id", programaId).order("ordem"),
     admin.from("atividade_rubrica").select("atividade_id, rubrica_id"),
@@ -102,10 +105,12 @@ export async function carregarCronogramaEntregas(
     supabase.from("programa_linhas_previstas").select("rubrica_id, valor").eq("programa_id", programaId),
     supabase.from("despesas").select("valor_total").eq("programa_id", programaId),
     admin.from("entregas").select("id, atividade_id, rubrica_id, mes_previsto, mes_real, evidencia_caminho, evidencia_nome, valor").eq("programa_id", programaId),
+    admin.from("atividade_dependencia").select("atividade_id, depende_de_id"),
   ]);
 
   const atividades = (atividadesRes.data ?? []) as AtividadeRaw[];
   const vinc = (vincRes.data ?? []) as VincRaw[];
+  const deps = (depsRes.data ?? []) as { atividade_id: string; depende_de_id: string }[];
   const rubricas = (rubricasRaw ?? []) as RubRaw[];
   const linhas = (linhasRaw ?? []) as LinhaRaw[];
   const despesas = (despesasRaw ?? []) as DespesaRaw[];
@@ -156,8 +161,44 @@ export async function carregarCronogramaEntregas(
       id: a.id, codigo: a.codigo, nome: a.nome, responsavel: a.responsavel,
       iniPrev: a.data_inicio, fimPrev: a.data_fim, meses, pendentes, rubricas: rubs,
       totalEntregas: rubs.reduce((s, r) => s + r.entregas.length, 0),
+      dependeDe: [] as AtividadeBarra["dependeDe"],
     };
   });
+
+  // Dependências + caminho crítico (maior caminho em duração sobre o grafo de predecessoras).
+  const porId = new Map(barras.map((b) => [b.id, b]));
+  const predsDe = new Map<string, string[]>(); // sucessora -> [predecessoras]
+  for (const d of deps) predsDe.set(d.atividade_id, [...(predsDe.get(d.atividade_id) ?? []), d.depende_de_id]);
+  // earliest finish por nó, em ordem topológica aproximada (por início previsto)
+  const ordem = [...barras].sort((a, b) => a.iniPrev.localeCompare(b.iniPrev) || a.codigo.localeCompare(b.codigo));
+  const ef = new Map<string, number>(); // earliest finish (em meses)
+  const melhorPred = new Map<string, string | null>();
+  for (const b of ordem) {
+    const dur = b.meses.length || 1;
+    let base = 0; let mp: string | null = null;
+    for (const pid of predsDe.get(b.id) ?? []) {
+      const e = ef.get(pid) ?? 0;
+      if (e > base) { base = e; mp = pid; }
+    }
+    ef.set(b.id, base + dur);
+    melhorPred.set(b.id, mp);
+  }
+  // nó de término = maior earliest finish; retrocede marcando as arestas críticas
+  const criticas = new Set<string>(); // `${sucId}|${predId}`
+  let fimNo: string | null = null; let melhor = -1;
+  for (const [id, v] of ef) if (v > melhor) { melhor = v; fimNo = id; }
+  let guard = 0;
+  while (fimNo && guard++ < 50) {
+    const mp = melhorPred.get(fimNo) ?? null;
+    if (!mp) break;
+    criticas.add(`${fimNo}|${mp}`);
+    fimNo = mp;
+  }
+  for (const b of barras) {
+    b.dependeDe = (predsDe.get(b.id) ?? [])
+      .map((pid) => ({ id: pid, codigo: porId.get(pid)?.codigo ?? "?", critical: criticas.has(`${b.id}|${pid}`) }))
+      .sort((x, y) => x.codigo.localeCompare(y.codigo));
+  }
 
   // eixo de meses: da 1ª atividade (ou vigência) à última
   const inicios = barras.map((b) => b.iniPrev);

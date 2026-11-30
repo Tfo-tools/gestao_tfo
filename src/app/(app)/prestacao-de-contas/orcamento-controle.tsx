@@ -4,7 +4,8 @@ import { Fragment, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { definirNegociado } from "./entregas-actions";
 import { atribuirRubrica } from "./planilha-actions";
-import { anexarCotacao, removerCotacao, urlCotacao, type CotacaoAnexo } from "./cotacao-actions";
+import { prepararCotacao, registrarCotacao, removerCotacao, urlCotacao, type CotacaoAnexo } from "./cotacao-actions";
+import { createClient as createBrowserClient } from "@/lib/supabase/client";
 import { DossieCelula } from "./dossie-celula";
 import type { OrcamentoTempo, LinhaOrc, EstadoMes } from "@/lib/orcamento-tempo";
 import type { Prestacao, DespesaCel } from "@/lib/prestacao";
@@ -269,9 +270,18 @@ function ModalCotacao({
   const [busy, start] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
   function subir(file: File) {
-    const fd = new FormData();
-    fd.set("programaId", programaId); fd.set("rubricaId", rubricaId); fd.set("arquivo", file);
-    start(async () => { const r = await anexarCotacao(fd); if (r.error) setErro(r.error); else onRefresh(); });
+    setErro(null);
+    if (file.size > 50 * 1024 * 1024) { setErro("Arquivo acima de 50 MB."); return; }
+    start(async () => {
+      // Upload direto navegador → Storage (URL assinada): não passa pelo servidor, sem limite de 4,5 MB.
+      const prep = await prepararCotacao(programaId, rubricaId, file.name);
+      if ("error" in prep) { setErro(prep.error); return; }
+      const { error: upErr } = await createBrowserClient().storage.from("comprovantes").uploadToSignedUrl(prep.caminho, prep.token, file, { contentType: file.type || undefined });
+      if (upErr) { setErro("Não consegui subir o arquivo: " + (upErr.message || "erro")); return; }
+      const r = await registrarCotacao(programaId, rubricaId, prep.caminho, file.name, file.type || null);
+      if (r.error) { setErro(r.error); return; }
+      onRefresh();
+    });
   }
   async function ver(id: string) { const u = await urlCotacao(id); if (u) window.open(u, "_blank"); }
   function remover(id: string) { start(async () => { await removerCotacao(id); onRefresh(); }); }

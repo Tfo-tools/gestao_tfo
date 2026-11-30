@@ -19,24 +19,37 @@ async function exigirEquipe(supabase: any): Promise<string | null> {
 }
 
 /**
- * Marca uma entrega como feita (fato gerador do pagamento): anexa a evidência e informa a DATA REAL
- * da entrega — que pode cair antes ou depois do mês previsto. O slot é (atividade, rúbrica, mês
- * previsto): o marcador fica verde e vai pro mês real. Vários no mesmo mês são permitidos.
+ * Prepara o upload da evidência de entrega: URL assinada para o navegador subir DIRETO no Storage
+ * (sem passar pelo servidor — evita o limite de ~4,5 MB da Vercel). Nome vira chave ASCII-segura.
  */
-export async function marcarEntrega(formData: FormData): Promise<{ error: string | null }> {
-  const programaId = String(formData.get("programaId") || "");
-  const atividadeId = String(formData.get("atividadeId") || "");
-  const rubricaId = String(formData.get("rubricaId") || "");
-  const mesPrevisto = String(formData.get("mesPrevisto") || ""); // YYYY-MM
-  const dataReal = String(formData.get("dataReal") || ""); // YYYY-MM-DD
-  const valorRaw = String(formData.get("valor") || "").replace(/\./g, "").replace(",", ".");
+export async function prepararEntrega(atividadeId: string, rubricaId: string, nomeArquivo: string): Promise<{ caminho: string; token: string } | { error: string }> {
+  const supabase = await createClient();
+  const erro = await exigirEquipe(supabase);
+  if (erro) return { error: erro };
+  if (!atividadeId || !rubricaId) return { error: "Atividade/rúbrica não informada." };
+  const admin = createAdminClient();
+  const nome = nomeArquivoSeguro(nomeArquivo || "evidencia");
+  const caminho = `entregas/${atividadeId}/${rubricaId}/${Date.now()}-${nome}`;
+  const { data, error } = await admin.storage.from(BUCKET).createSignedUploadUrl(caminho);
+  if (error || !data) { console.error("prepararEntrega:", error); return { error: "Não consegui preparar o upload da evidência." }; }
+  return { caminho: data.path, token: data.token };
+}
+
+/**
+ * Registra a entrega (fato gerador do pagamento) depois que o navegador subiu a evidência. A entrega
+ * cai no slot (atividade, rúbrica, mês previsto) e o marcador vai para o mês real. Vários por mês ok.
+ */
+export async function registrarEntrega(args: {
+  programaId: string; atividadeId: string; rubricaId: string; mesPrevisto: string; dataReal: string;
+  valor: string | null; caminho: string; nome: string; mime: string | null;
+}): Promise<{ error: string | null }> {
+  const { programaId, atividadeId, rubricaId, mesPrevisto, dataReal, caminho, mime } = args;
+  const valorRaw = String(args.valor || "").replace(/\./g, "").replace(",", ".");
   const valor = valorRaw ? Number(valorRaw) : null;
-  const file = formData.get("arquivo") as File | null;
   if (!programaId || !atividadeId || !rubricaId || !/^\d{4}-\d{2}$/.test(mesPrevisto)) return { error: "Dados da entrega incompletos." };
   if (!dataReal) return { error: "Informe a data real da entrega." };
   if (valor !== null && (Number.isNaN(valor) || valor < 0)) return { error: "Valor inválido." };
-  if (!file || file.size === 0) return { error: "Anexe a evidência da entrega." };
-  if (file.size > 25 * 1024 * 1024) return { error: "Arquivo acima de 25 MB." };
+  if (!caminho) return { error: "Evidência não enviada." };
 
   const supabase = await createClient();
   const erro = await exigirEquipe(supabase);
@@ -44,16 +57,6 @@ export async function marcarEntrega(formData: FormData): Promise<{ error: string
 
   const admin = createAdminClient();
   const { data: { user } } = await supabase.auth.getUser();
-  const nome = nomeArquivoSeguro(file.name || "evidencia");
-  const caminho = `entregas/${atividadeId}/${rubricaId}/${Date.now()}-${nome}`;
-  const { error: upErro } = await admin.storage.from(BUCKET).upload(caminho, file, { contentType: file.type || "application/octet-stream" });
-  if (upErro) {
-    console.error("marcarEntrega upload falhou:", upErro);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const det = (upErro as any)?.message || (upErro as any)?.error || "erro desconhecido";
-    return { error: `Não consegui subir a evidência: ${det}` };
-  }
-
   const { error } = await admin.from("entregas").insert({
     programa_id: programaId,
     atividade_id: atividadeId,
@@ -62,8 +65,8 @@ export async function marcarEntrega(formData: FormData): Promise<{ error: string
     mes_real: dataReal.slice(0, 7),
     valor,
     evidencia_caminho: caminho,
-    evidencia_nome: nome,
-    evidencia_mime: file.type || null,
+    evidencia_nome: nomeArquivoSeguro(args.nome || "evidencia"),
+    evidencia_mime: mime,
     criado_por: user?.id ?? null,
   });
   if (error) {

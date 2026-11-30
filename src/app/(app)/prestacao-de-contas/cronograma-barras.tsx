@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition, useLayoutEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { marcarEntrega, removerEntrega, urlEvidenciaEntrega } from "./entregas-evidencia-actions";
+import { prepararEntrega, registrarEntrega, removerEntrega, urlEvidenciaEntrega } from "./entregas-evidencia-actions";
+import { createClient as createBrowserClient } from "@/lib/supabase/client";
 import type { CronogramaEntregas, AtividadeBarra, RubricaDaAtividade } from "@/lib/prestacao-entregas";
 
 const fmt = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -24,6 +25,7 @@ export function CronogramaBarras({
   const router = useRouter();
   const [abertaId, setAbertaId] = useState<string | null>(null);
   const [expandida, setExpandida] = useState<Record<string, boolean>>({});
+  const gridRef = useRef<HTMLDivElement>(null);
   const { meses, atividades, corte } = cronograma;
   const n = Math.max(meses.length, 1);
   const minW = LEFT + n * COLW;
@@ -48,7 +50,7 @@ export function CronogramaBarras({
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
-        <div style={{ minWidth: minW }}>
+        <div ref={gridRef} className="relative" style={{ minWidth: minW }}>
           {/* cabeçalho de meses */}
           <div className="sticky top-0 z-10 grid border-b border-border bg-surface" style={{ gridTemplateColumns: `${LEFT}px 1fr` }}>
             <div className="px-3 py-2 text-[10.5px] font-semibold uppercase tracking-wide text-text-muted">Atividade ▸ rúbrica que paga</div>
@@ -78,6 +80,7 @@ export function CronogramaBarras({
             />
           ))}
           {atividades.length === 0 && <p className="px-4 py-6 text-[12.5px] text-text-muted">Sem atividades cadastradas no cronograma deste programa.</p>}
+          <DepArrows containerRef={gridRef} atividades={atividades} trigger={JSON.stringify(expandida)} />
         </div>
       </div>
 
@@ -86,6 +89,8 @@ export function CronogramaBarras({
         <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-5 rounded-sm border border-wine/60 bg-wine-soft" /> janela da atividade</span>
         <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rotate-45 rounded-[2px] bg-wine opacity-60" /> entrega prevista (pendente)</span>
         <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rotate-45 rounded-[2px] bg-success" /> entregue (mês real)</span>
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-px w-5" style={{ background: "var(--color-text-faint, #a89c95)" }} /> dependência (fim→início)</span>
+        <span className="inline-flex items-center gap-1.5"><span className="inline-block h-0.5 w-5 rounded" style={{ background: "var(--color-wine, #8a3357)" }} /> caminho crítico</span>
         <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2 w-px bg-primary/60" /> corte Parcial · Final</span>
       </div>
 
@@ -101,6 +106,81 @@ export function CronogramaBarras({
       )}
     </div>
   );
+}
+
+/** Overlay SVG com as setas de dependência (fim→início). Mede a posição real de cada barra no grid
+ * (independe de scroll/expansão) e desenha conectores ortogonais; o caminho crítico sai em vinho. */
+function DepArrows({ containerRef, atividades, trigger }: {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  atividades: AtividadeBarra[];
+  trigger: string;
+}) {
+  const [paths, setPaths] = useState<{ d: string; critical: boolean }[]>([]);
+  useLayoutEffect(() => {
+    const cont = containerRef.current;
+    if (!cont) return;
+    function compute() {
+      const c = containerRef.current;
+      if (!c) return;
+      const cr = c.getBoundingClientRect();
+      const bars = new Map<string, { x1: number; x2: number; yc: number }>();
+      c.querySelectorAll<HTMLElement>("[data-bar]").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        bars.set(el.dataset.bar!, { x1: r.left - cr.left, x2: r.right - cr.left, yc: r.top - cr.top + r.height / 2 });
+      });
+      const out: { d: string; critical: boolean }[] = [];
+      for (const a of atividades) {
+        const S = bars.get(a.id);
+        if (!S) continue;
+        for (const dep of a.dependeDe) {
+          const P = bars.get(dep.id);
+          if (!P) continue;
+          out.push({ d: elbow(P.x2, P.yc, S.x1, S.yc), critical: dep.critical });
+        }
+      }
+      out.sort((x, y) => Number(x.critical) - Number(y.critical)); // críticas por cima
+      setPaths(out);
+    }
+    compute();
+    const ro = new ResizeObserver(compute);
+    ro.observe(cont);
+    window.addEventListener("resize", compute);
+    return () => { ro.disconnect(); window.removeEventListener("resize", compute); };
+  }, [containerRef, atividades, trigger]);
+
+  if (paths.length === 0) return null;
+  return (
+    <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible" aria-hidden>
+      <defs>
+        <marker id="dep-arrow" markerWidth="7" markerHeight="7" refX="5.5" refY="3" orient="auto">
+          <path d="M0,0 L6,3 L0,6 Z" fill="var(--color-text-faint, #a89c95)" />
+        </marker>
+        <marker id="dep-arrow-crit" markerWidth="8" markerHeight="8" refX="6" refY="3.2" orient="auto">
+          <path d="M0,0 L6.5,3.2 L0,6.4 Z" fill="var(--color-wine, #8a3357)" />
+        </marker>
+      </defs>
+      {paths.map((p, i) => (
+        <path key={i} d={p.d} fill="none"
+          stroke={p.critical ? "var(--color-wine, #8a3357)" : "var(--color-text-faint, #a89c95)"}
+          strokeWidth={p.critical ? 2 : 1.25}
+          strokeOpacity={p.critical ? 0.9 : 0.5}
+          markerEnd={p.critical ? "url(#dep-arrow-crit)" : "url(#dep-arrow)"} />
+      ))}
+    </svg>
+  );
+}
+
+/** Conector ortogonal fim→início que sempre chega pela esquerda da barra sucessora (ponta → direita). */
+function elbow(x1: number, y1: number, x2: number, y2: number): string {
+  const out = 12;
+  const inn = 12;
+  const xe = x2 - 2; // encosta a ponta na barra, sem cobrir
+  if (xe >= x1 + out + 8) {
+    return `M ${x1} ${y1} H ${x1 + out} V ${y2} H ${xe}`;
+  }
+  const ymid = (y1 + y2) / 2;
+  const leftApproach = xe - inn;
+  return `M ${x1} ${y1} H ${x1 + out} V ${ymid} H ${leftApproach} V ${y2} H ${xe}`;
 }
 
 function AtividadeLinhas({
@@ -125,7 +205,7 @@ function AtividadeLinhas({
         </button>
         <button type="button" onClick={onAbrir} className="relative block h-11 w-full" title="Abrir entregas da atividade">
           <GridLines n={n} corteIdx={corteIdx} />
-          <span className="absolute top-1/2 h-3 -translate-y-1/2 rounded-[5px] border border-wine/50 bg-wine-soft" style={{ left: `${L(a.iniPrev)}%`, width: `${R(a.fimPrev) - L(a.iniPrev)}%` }} />
+          <span data-bar={a.id} className="absolute top-1/2 h-3 -translate-y-1/2 rounded-[5px] border border-wine/50 bg-wine-soft" style={{ left: `${L(a.iniPrev)}%`, width: `${R(a.fimPrev) - L(a.iniPrev)}%` }} />
           {a.pendentes.map((m) => (<Ponto key={`p${m}`} cor="bg-wine opacity-60" left={C(m)} titulo={`Prevista · ${rotuloMes(m)} — pendente`} />))}
           {stack(todasEntregas.map((e) => e.mesReal)).map((s, i) => (
             <Ponto key={`e${i}`} cor="bg-success" left={C(s.mes)} offsetPx={s.off * 7} titulo={`Entregue · ${rotuloMes(s.mes)}`} />
@@ -209,6 +289,19 @@ function DetalheAtividade({
           <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-[16px] leading-none text-text-muted hover:bg-bg">✕</button>
         </div>
 
+        {atividade.dependeDe.length > 0 && (
+          <p className="mb-2 text-[11.5px] text-text-muted">
+            Depende de:{" "}
+            {atividade.dependeDe.map((d, i) => (
+              <span key={d.id}>
+                {i > 0 ? " · " : ""}
+                <b className={d.critical ? "text-wine-deep" : ""}>{d.codigo}</b>
+              </span>
+            ))}
+            <span className="text-text-faint"> — precisa estar encaminhada antes desta avançar.</span>
+          </p>
+        )}
+
         <p className="mb-3 rounded-lg bg-bg/60 px-3 py-2 text-[11px] text-text-muted">
           Pago à medida que o prestador comprova (regra FAPES 9.7/9.9). Cada entrega leva <b>data real + evidência</b>; vira verde no mês real e cai na prestação correspondente.
         </p>
@@ -275,17 +368,19 @@ function LancarEntrega({ programaId, atividadeId, rubricas, mesPrevisto, onRefre
     if (!rubricaId) { setErro("Escolha a rúbrica que paga."); return; }
     if (!arquivo) { setErro("Anexe a evidência."); return; }
     if (!data) { setErro("Informe a data da entrega."); return; }
+    if (arquivo.size > 50 * 1024 * 1024) { setErro("Arquivo acima de 50 MB."); return; }
     setErro(null);
-    const fd = new FormData();
-    fd.set("programaId", programaId);
-    fd.set("atividadeId", atividadeId);
-    fd.set("rubricaId", rubricaId);
-    fd.set("mesPrevisto", mesPrevisto);
-    fd.set("dataReal", data);
-    fd.set("valor", valor);
-    fd.set("arquivo", arquivo);
+    const file = arquivo;
     start(async () => {
-      const r = await marcarEntrega(fd);
+      // Upload direto navegador → Storage (URL assinada): sem o limite de 4,5 MB do servidor.
+      const prep = await prepararEntrega(atividadeId, rubricaId, file.name);
+      if ("error" in prep) { setErro(prep.error); return; }
+      const { error: upErr } = await createBrowserClient().storage.from("comprovantes").uploadToSignedUrl(prep.caminho, prep.token, file, { contentType: file.type || undefined });
+      if (upErr) { setErro("Não consegui subir a evidência: " + (upErr.message || "erro")); return; }
+      const r = await registrarEntrega({
+        programaId, atividadeId, rubricaId, mesPrevisto, dataReal: data, valor,
+        caminho: prep.caminho, nome: file.name, mime: file.type || null,
+      });
       if (r.error) { setErro(r.error); return; }
       setAbrir(false); setArquivo(null); setValor(""); onRefresh();
     });
