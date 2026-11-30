@@ -47,7 +47,12 @@ export async function marcarEntrega(formData: FormData): Promise<{ error: string
   const nome = nomeArquivoSeguro(file.name || "evidencia");
   const caminho = `entregas/${atividadeId}/${rubricaId}/${Date.now()}-${nome}`;
   const { error: upErro } = await admin.storage.from(BUCKET).upload(caminho, file, { contentType: file.type || "application/octet-stream" });
-  if (upErro) return { error: "Não consegui subir a evidência." };
+  if (upErro) {
+    console.error("marcarEntrega upload falhou:", upErro);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const det = (upErro as any)?.message || (upErro as any)?.error || "erro desconhecido";
+    return { error: `Não consegui subir a evidência: ${det}` };
+  }
 
   const { error } = await admin.from("entregas").insert({
     programa_id: programaId,

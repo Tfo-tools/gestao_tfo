@@ -35,7 +35,12 @@ export async function anexarCotacao(formData: FormData): Promise<{ error: string
   const nome = nomeArquivoSeguro(file.name || "cotacao");
   const caminho = `cotacoes/${rubricaId}/${Date.now()}-${nome}`;
   const { error: upErro } = await admin.storage.from(BUCKET).upload(caminho, file, { contentType: file.type || "application/octet-stream" });
-  if (upErro) return { error: "Não consegui subir a cotação." };
+  if (upErro) {
+    console.error("anexarCotacao upload falhou:", upErro);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const det = (upErro as any)?.message || (upErro as any)?.error || "erro desconhecido";
+    return { error: `Não consegui subir a cotação: ${det}` };
+  }
 
   const { error } = await admin.from("programa_rubrica_anexos").insert({
     programa_id: programaId, rubrica_id: rubricaId, tipo: "cotacao",
