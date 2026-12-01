@@ -10,6 +10,17 @@ const fmt = (v: number) => v.toLocaleString("pt-BR", { style: "currency", curren
 const fmt0 = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const rotuloMes = (ym: string) => `${MES[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4)}`;
+/** Rótulo curto da rúbrica: tira o prefixo "Serviço de Pessoa Jurídica" e deixa só o papel (Data Engineer, QA, Assessoria Técnica…). O nome completo fica no title (hover). */
+const rotuloRubrica = (nome: string): string => {
+  const limpo = nome
+    .replace(/^servi[çc]os?\s+de\s+pessoa\s+jur[íi]dica/i, "")
+    .replace(/^[\s\-–—:·]+/, "")
+    .replace(/^e\s+despesas\s+para\s+/i, "")
+    .replace(/^e\s+/i, "")
+    .replace(/\.\s*$/, "")
+    .trim();
+  return limpo || nome;
+};
 const LEFT = 300;
 const COLW = 52;
 
@@ -217,7 +228,7 @@ function AtividadeLinhas({
       {expandida && a.rubricas.map((r) => (
         <div key={r.rubricaId} className="grid items-stretch border-t border-dashed border-border-soft/70 bg-bg/30" style={{ gridTemplateColumns: `${LEFT}px 1fr` }}>
           <div className="flex items-center gap-1.5 px-3 py-1.5 pl-11 text-[11px]">
-            <span className="min-w-0 truncate font-medium" title={r.nome}>{r.nome}</span>
+            <span className="min-w-0 truncate font-medium" title={r.nome}>{rotuloRubrica(r.nome)}</span>
             <span className={`shrink-0 rounded-full px-1.5 py-px text-[8px] font-bold uppercase ${r.contrapartida ? "bg-wine-soft text-wine-deep" : "bg-primary-soft text-primary-deep"}`}>{r.contrapartida ? "contrap." : "subv."}</span>
             <span className="ml-auto shrink-0 font-mono text-[10px] text-text-muted">{fmt0(r.valorContrato)}</span>
           </div>
@@ -316,7 +327,7 @@ function DetalheAtividade({
                   <span className={`rounded-full px-1.5 py-px text-[8.5px] font-bold uppercase ${mp >= corte.finalIniMes ? "bg-wine-soft text-wine-deep" : "bg-primary-soft text-primary-deep"}`}>{prestacaoDoMes(mp, corte)}</span>
                 </div>
                 {feitas.map(({ rub, e }) => (
-                  <EntregaFeita key={e.id} nome={rub.nome} contrap={rub.contrapartida} valor={e.valor} evidenciaNome={e.evidenciaNome} entregaId={e.id} podeEditar={podeEditar} onRefresh={onRefresh} />
+                  <EntregaFeita key={e.id} nome={rotuloRubrica(rub.nome)} nomeCompleto={rub.nome} contrap={rub.contrapartida} valor={e.valor} evidenciaNome={e.evidenciaNome} entregaId={e.id} podeEditar={podeEditar} onRefresh={onRefresh} />
                 ))}
                 {podeEditar && (
                   <LancarEntrega programaId={programaId} atividadeId={atividade.id} rubricas={atividade.rubricas} mesPrevisto={mp} onRefresh={onRefresh} />
@@ -331,8 +342,8 @@ function DetalheAtividade({
   );
 }
 
-function EntregaFeita({ nome, contrap, valor, evidenciaNome, entregaId, podeEditar, onRefresh }: {
-  nome: string; contrap: boolean; valor: number | null; evidenciaNome: string | null; entregaId: string; podeEditar: boolean; onRefresh: () => void;
+function EntregaFeita({ nome, nomeCompleto, contrap, valor, evidenciaNome, entregaId, podeEditar, onRefresh }: {
+  nome: string; nomeCompleto?: string; contrap: boolean; valor: number | null; evidenciaNome: string | null; entregaId: string; podeEditar: boolean; onRefresh: () => void;
 }) {
   const [busy, start] = useTransition();
   async function ver() { const u = await urlEvidenciaEntrega(entregaId); if (u) window.open(u, "_blank"); }
@@ -341,7 +352,7 @@ function EntregaFeita({ nome, contrap, valor, evidenciaNome, entregaId, podeEdit
     <div className="mb-1.5 flex items-center gap-2 rounded-lg border border-success/30 bg-success-soft/50 px-2.5 py-1.5 text-[11.5px]">
       <span className="inline-block h-2.5 w-2.5 rotate-45 rounded-[2px] bg-success" />
       <span className="min-w-0">
-        <span className="font-medium">{nome}</span> <span className={`rounded-full px-1 text-[8px] font-bold uppercase ${contrap ? "bg-wine-soft text-wine-deep" : "bg-primary-soft text-primary-deep"}`}>{contrap ? "contrap." : "subv."}</span>
+        <span className="font-medium" title={nomeCompleto ?? nome}>{nome}</span> <span className={`rounded-full px-1 text-[8px] font-bold uppercase ${contrap ? "bg-wine-soft text-wine-deep" : "bg-primary-soft text-primary-deep"}`}>{contrap ? "contrap." : "subv."}</span>
         {valor != null && <span className="ml-1 font-mono text-text-muted">{fmt(valor)}</span>}
         {evidenciaNome && <span className="block truncate text-[10px] text-text-faint" title={evidenciaNome}>📎 {evidenciaNome}</span>}
       </span>
@@ -393,7 +404,7 @@ function LancarEntrega({ programaId, atividadeId, rubricas, mesPrevisto, onRefre
     <div className="mt-1 flex flex-col gap-2 rounded-lg border border-border-soft bg-surface p-2.5">
       <label className="flex flex-col gap-1 text-[10px] font-medium uppercase tracking-wide text-text-muted">Rúbrica que paga
         <select className="input input-compacto" value={rubricaId} onChange={(e) => setRubricaId(e.target.value)}>
-          {rubricas.map((r) => (<option key={r.rubricaId} value={r.rubricaId}>{r.nome}{r.contrapartida ? " (contrapartida)" : ""}</option>))}
+          {rubricas.map((r) => (<option key={r.rubricaId} value={r.rubricaId}>{rotuloRubrica(r.nome)}{r.contrapartida ? " (contrapartida)" : ""}</option>))}
         </select>
       </label>
       <div className="grid grid-cols-2 gap-2">
