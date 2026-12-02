@@ -51,7 +51,8 @@ export type AtividadeBarra = {
 export type CortePrestacao = { parcialFimMes: string; finalIniMes: string };
 
 export type CronogramaEntregas = {
-  meses: string[]; // eixo completo YYYY-MM
+  meses: string[]; // janela por mês (ainda usada no modal de entregas)
+  semanas: string[]; // eixo do Gantt: segundas-feiras (YYYY-MM-DD), ~52 semanas
   atividades: AtividadeBarra[];
   corte: CortePrestacao;
   totalSlots: number; // oportunidades de entrega previstas (meses × atividade)
@@ -77,6 +78,23 @@ function mesesEntre(ini: string, fim: string): string[] {
     m++;
     if (m > 12) { m = 1; y++; }
   }
+  return out;
+}
+
+/** Segunda-feira na data ou anterior a ela (UTC). */
+function segundaAnterior(dateStr: string): string {
+  const d = new Date(`${dateStr.slice(0, 10)}T00:00:00Z`);
+  const diff = (d.getUTCDay() + 6) % 7; // dias desde a segunda
+  d.setUTCDate(d.getUTCDate() - diff);
+  return d.toISOString().slice(0, 10);
+}
+/** Lista de segundas-feiras (YYYY-MM-DD) cobrindo de `ini` até `fim`, inclusive. */
+function semanasEntre(ini: string, fim: string): string[] {
+  const out: string[] = [];
+  const d = new Date(`${segundaAnterior(ini)}T00:00:00Z`);
+  const end = new Date(`${fim.slice(0, 10)}T00:00:00Z`);
+  let g = 0;
+  while (d <= end && g++ < 80) { out.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 7); }
   return out;
 }
 
@@ -208,12 +226,22 @@ export async function carregarCronogramaEntregas(
   const inicio = todasIni.length ? todasIni.reduce((a, b) => (a < b ? a : b)) : vig || `${new Date().getFullYear()}-01-01`;
   const fimMax = fins.length ? fins.reduce((a, b) => (a > b ? a : b)) : inicio;
   const meses = mesesEntre(inicio, fimMax);
+  // Eixo do Gantt em semanas: mínimo de ~52 semanas (12 meses) a partir do início, estendendo
+  // até a última atividade se ela passar disso.
+  const horizonte = (() => {
+    const d = new Date(`${segundaAnterior(inicio)}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 7 * 51);
+    const h = d.toISOString().slice(0, 10);
+    return h > fimMax ? h : fimMax;
+  })();
+  const semanas = semanasEntre(inicio, horizonte);
 
   const gasto = r2(despesas.reduce((s, d) => s + Number(d.valor_total), 0));
   const teto = Number(programa?.valor_subvencao ?? 0);
 
   return {
     meses,
+    semanas,
     atividades: barras,
     corte: CORTE,
     totalSlots,

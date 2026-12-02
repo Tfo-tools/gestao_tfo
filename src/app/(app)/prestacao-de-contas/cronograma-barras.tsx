@@ -23,7 +23,7 @@ const rotuloRubrica = (nome: string): string => {
   return limpo || nome;
 };
 const LEFT = 300;
-const COLW = 52;
+const COLW_SEM = 22; // largura por semana no eixo do Gantt
 
 export function CronogramaBarras({
   cronograma,
@@ -38,21 +38,31 @@ export function CronogramaBarras({
   const [abertaId, setAbertaId] = useState<string | null>(null);
   const [expandida, setExpandida] = useState<Record<string, boolean>>({});
   const gridRef = useRef<HTMLDivElement>(null);
-  const { meses, atividades, corte } = cronograma;
-  const n = Math.max(meses.length, 1);
-  const minW = LEFT + n * COLW;
+  const { semanas, atividades, corte } = cronograma;
+  const n = Math.max(semanas.length, 1);
+  const minW = LEFT + n * COLW_SEM;
 
   const aberta = abertaId ? atividades.find((a) => a.id === abertaId) ?? null : null;
-  const corteIdx = meses.findIndex((m) => m >= corte.finalIniMes); // 1ª coluna da prestação Final
+  const corteIdx = semanas.findIndex((wk) => wk >= `${corte.finalIniMes}-01`); // 1ª semana da prestação Final
 
-  function idx(ym: string) {
-    const i = meses.indexOf(ym.slice(0, 7));
-    if (i >= 0) return i;
-    return ym.slice(0, 7) < (meses[0] ?? ym) ? 0 : n - 1;
+  // índice da semana que contém uma data (YYYY-MM-DD); um mês (YYYY-MM) cai no meio do mês (dia 15).
+  function wIdx(d: string): number {
+    const dia = d.length >= 10 ? d : `${d.slice(0, 7)}-15`;
+    let i = 0;
+    for (let k = 0; k < semanas.length; k++) { if (semanas[k] <= dia) i = k; else break; }
+    return i;
   }
-  const C = (ym: string) => ((idx(ym) + 0.5) / n) * 100;
-  const L = (ym: string) => (idx(ym) / n) * 100;
-  const R = (ym: string) => ((idx(ym) + 1) / n) * 100;
+  const C = (ym: string) => ((wIdx(ym) + 0.5) / n) * 100;
+  const L = (d: string) => (wIdx(d) / n) * 100;
+  const R = (d: string) => ((wIdx(d) + 1) / n) * 100;
+
+  // meses agrupados para o cabeçalho (cada mês cobre as suas semanas)
+  const gruposMes: { mes: string; count: number }[] = [];
+  for (const wk of semanas) {
+    const mes = wk.slice(0, 7);
+    const ult = gruposMes[gruposMes.length - 1];
+    if (ult && ult.mes === mes) ult.count++; else gruposMes.push({ mes, count: 1 });
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -65,14 +75,20 @@ export function CronogramaBarras({
         <div ref={gridRef} className="relative" style={{ minWidth: minW }}>
           {/* cabeçalho de meses */}
           <div className="sticky top-0 z-10 grid border-b border-border bg-surface" style={{ gridTemplateColumns: `${LEFT}px 1fr` }}>
-            <div className="px-3 py-2 text-[10.5px] font-semibold uppercase tracking-wide text-text-muted">Atividade ▸ rúbrica que paga</div>
-            <div className="grid" style={{ gridTemplateColumns: `repeat(${n}, 1fr)` }}>
-              {meses.map((m, i) => (
-                <div key={m} className={`py-2 text-center text-[9.5px] font-medium text-text-muted ${i === corteIdx ? "border-l-2 border-primary/60" : "border-l border-border-soft"}`}>
-                  <div className="font-semibold">M{i + 1}</div>
-                  <div className="text-text-faint">{rotuloMes(m)}</div>
-                </div>
-              ))}
+            <div className="flex items-end px-3 py-2 text-[10.5px] font-semibold uppercase tracking-wide text-text-muted">Atividade ▸ rúbrica que paga</div>
+            <div>
+              {/* faixa de meses (cada mês cobre suas semanas) */}
+              <div className="grid" style={{ gridTemplateColumns: `repeat(${n}, 1fr)` }}>
+                {gruposMes.map((g) => (
+                  <div key={g.mes} className="border-l border-border-soft py-1 text-center text-[10px] font-semibold text-text-muted" style={{ gridColumn: `span ${g.count}` }}>{rotuloMes(`${g.mes}-01`)}</div>
+                ))}
+              </div>
+              {/* faixa de semanas (S1..Sn) */}
+              <div className="grid border-t border-border-soft" style={{ gridTemplateColumns: `repeat(${n}, 1fr)` }}>
+                {semanas.map((wk, i) => (
+                  <div key={wk} className={`py-0.5 text-center text-[8px] text-text-faint ${i === corteIdx ? "border-l-2 border-primary/60" : "border-l border-border-soft/50"}`}>{i + 1}</div>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -81,7 +97,6 @@ export function CronogramaBarras({
               key={a.id}
               a={a}
               n={n}
-              meses={meses}
               corteIdx={corteIdx}
               expandida={!!expandida[a.id]}
               onToggle={() => setExpandida((e) => ({ ...e, [a.id]: !e[a.id] }))}
@@ -196,11 +211,11 @@ function elbow(x1: number, y1: number, x2: number, y2: number): string {
 }
 
 function AtividadeLinhas({
-  a, n, meses, corteIdx, expandida, onToggle, onAbrir, C, L, R,
+  a, n, corteIdx, expandida, onToggle, onAbrir, C, L, R,
 }: {
-  a: AtividadeBarra; n: number; meses: string[]; corteIdx: number; expandida: boolean;
+  a: AtividadeBarra; n: number; corteIdx: number; expandida: boolean;
   onToggle: () => void; onAbrir: () => void;
-  C: (ym: string) => number; L: (ym: string) => number; R: (ym: string) => number;
+  C: (ym: string) => number; L: (d: string) => number; R: (d: string) => number;
 }) {
   const todasEntregas = a.rubricas.flatMap((r) => r.entregas);
   return (
