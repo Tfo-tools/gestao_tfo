@@ -35,6 +35,34 @@ export async function prepararCotacao(programaId: string, rubricaId: string, nom
   return { caminho: data.path, token: data.token };
 }
 
+/**
+ * Sobe a cotação PELO SERVIDOR do app (mesma origem) e registra — confiável onde o upload
+ * direto no Storage é bloqueado (rede/antivírus/extensão). Só para arquivos pequenos: o corpo
+ * do server action tem limite ~4,5 MB na Vercel, então o cliente só chama isto até ~3 MB.
+ */
+export async function subirCotacaoServidor(programaId: string, rubricaId: string, nomeArquivo: string, mime: string | null, dataBase64: string): Promise<{ error: string | null }> {
+  const supabase = await createClient();
+  const erro = await exigirEquipe(supabase);
+  if (erro) return { error: erro };
+  if (!programaId || !rubricaId || !dataBase64) return { error: "Dados da cotação incompletos." };
+  let buffer: Buffer;
+  try { buffer = Buffer.from(dataBase64, "base64"); } catch { return { error: "Arquivo inválido." }; }
+  if (!buffer.length) return { error: "Arquivo vazio." };
+  const admin = createAdminClient();
+  const nome = nomeArquivoSeguro(nomeArquivo || "cotacao");
+  const caminho = `cotacoes/${rubricaId}/${Date.now()}-${nome}`;
+  const { error: upErr } = await admin.storage.from(BUCKET).upload(caminho, buffer, { contentType: mime || undefined, upsert: false });
+  if (upErr) { console.error("subirCotacaoServidor:", upErr); return { error: "Não consegui subir o arquivo no servidor." }; }
+  const { data: { user } } = await supabase.auth.getUser();
+  const { error } = await admin.from("programa_rubrica_anexos").insert({
+    programa_id: programaId, rubrica_id: rubricaId, tipo: "cotacao",
+    caminho, nome, mime, criado_por: user?.id ?? null,
+  });
+  if (error) { await admin.storage.from(BUCKET).remove([caminho]); return { error: "Subi o arquivo mas não consegui registrar a cotação." }; }
+  revalidatePath("/prestacao-de-contas");
+  return { error: null };
+}
+
 /** Grava o registro da cotação depois que o navegador subiu o arquivo via URL assinada. */
 export async function registrarCotacao(programaId: string, rubricaId: string, caminho: string, nomeArquivo: string, mime: string | null): Promise<{ error: string | null }> {
   const supabase = await createClient();

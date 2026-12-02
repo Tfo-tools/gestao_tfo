@@ -77,6 +77,43 @@ export async function registrarEntrega(args: {
   return { error: null };
 }
 
+/**
+ * Sobe a evidência PELO SERVIDOR do app (mesma origem) e registra a entrega — confiável onde o
+ * upload direto no Storage é bloqueado. Só para arquivos pequenos (~3 MB; limite de corpo da Vercel).
+ */
+export async function registrarEntregaServidor(args: {
+  programaId: string; atividadeId: string; rubricaId: string; mesPrevisto: string; dataReal: string;
+  valor: string | null; nome: string; mime: string | null; dataBase64: string;
+}): Promise<{ error: string | null }> {
+  const { programaId, atividadeId, rubricaId, mesPrevisto, dataReal, mime, dataBase64 } = args;
+  const valorRaw = String(args.valor || "").replace(/\./g, "").replace(",", ".");
+  const valor = valorRaw ? Number(valorRaw) : null;
+  if (!programaId || !atividadeId || !rubricaId || !/^\d{4}-\d{2}$/.test(mesPrevisto)) return { error: "Dados da entrega incompletos." };
+  if (!dataReal) return { error: "Informe a data real da entrega." };
+  if (valor !== null && (Number.isNaN(valor) || valor < 0)) return { error: "Valor inválido." };
+  if (!dataBase64) return { error: "Evidência não enviada." };
+  const supabase = await createClient();
+  const erro = await exigirEquipe(supabase);
+  if (erro) return { error: erro };
+  let buffer: Buffer;
+  try { buffer = Buffer.from(dataBase64, "base64"); } catch { return { error: "Arquivo inválido." }; }
+  if (!buffer.length) return { error: "Arquivo vazio." };
+  const admin = createAdminClient();
+  const nome = nomeArquivoSeguro(args.nome || "evidencia");
+  const caminho = `entregas/${atividadeId}/${rubricaId}/${Date.now()}-${nome}`;
+  const { error: upErr } = await admin.storage.from(BUCKET).upload(caminho, buffer, { contentType: mime || undefined, upsert: false });
+  if (upErr) { console.error("registrarEntregaServidor:", upErr); return { error: "Não consegui subir a evidência no servidor." }; }
+  const { data: { user } } = await supabase.auth.getUser();
+  const { error } = await admin.from("entregas").insert({
+    programa_id: programaId, atividade_id: atividadeId, rubrica_id: rubricaId,
+    mes_previsto: mesPrevisto, mes_real: dataReal.slice(0, 7), valor,
+    evidencia_caminho: caminho, evidencia_nome: nome, evidencia_mime: mime, criado_por: user?.id ?? null,
+  });
+  if (error) { await admin.storage.from(BUCKET).remove([caminho]); return { error: "Subi a evidência mas não consegui registrar a entrega." }; }
+  revalidatePath("/prestacao-de-contas");
+  return { error: null };
+}
+
 /** Desfaz uma entrega: apaga a evidência e o registro — o slot volta a "pendente" no mês previsto. */
 export async function removerEntrega(entregaId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();

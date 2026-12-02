@@ -4,8 +4,9 @@ import { Fragment, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { definirNegociado } from "./entregas-actions";
 import { atribuirRubrica } from "./planilha-actions";
-import { prepararCotacao, registrarCotacao, removerCotacao, urlCotacao, type CotacaoAnexo } from "./cotacao-actions";
+import { prepararCotacao, registrarCotacao, subirCotacaoServidor, removerCotacao, urlCotacao, type CotacaoAnexo } from "./cotacao-actions";
 import { createClient as createBrowserClient } from "@/lib/supabase/client";
+import { fileParaBase64, LIMITE_UPLOAD_SERVIDOR } from "@/lib/arquivo-base64";
 import { DossieCelula } from "./dossie-celula";
 import type { OrcamentoTempo, LinhaOrc, EstadoMes } from "@/lib/orcamento-tempo";
 import type { Prestacao, DespesaCel } from "@/lib/prestacao";
@@ -273,14 +274,27 @@ function ModalCotacao({
     setErro(null);
     if (file.size > 50 * 1024 * 1024) { setErro("Arquivo acima de 50 MB."); return; }
     start(async () => {
-      // Upload direto navegador → Storage (URL assinada): não passa pelo servidor, sem limite de 4,5 MB.
-      const prep = await prepararCotacao(programaId, rubricaId, file.name);
-      if ("error" in prep) { setErro(prep.error); return; }
-      const { error: upErr } = await createBrowserClient().storage.from("comprovantes").uploadToSignedUrl(prep.caminho, prep.token, file, { contentType: file.type || undefined });
-      if (upErr) { setErro("Não consegui subir o arquivo: " + (upErr.message || "erro")); return; }
-      const r = await registrarCotacao(programaId, rubricaId, prep.caminho, file.name, file.type || null);
-      if (r.error) { setErro(r.error); return; }
-      onRefresh();
+      try {
+        // Arquivos pequenos sobem PELO SERVIDOR do app (mesma origem) — confiável onde o upload
+        // direto no Storage é bloqueado por rede/antivírus/extensão.
+        if (file.size <= LIMITE_UPLOAD_SERVIDOR) {
+          const dataBase64 = await fileParaBase64(file);
+          const r = await subirCotacaoServidor(programaId, rubricaId, file.name, file.type || null, dataBase64);
+          if (r.error) { setErro(r.error); return; }
+          onRefresh();
+          return;
+        }
+        // Arquivos grandes: upload direto navegador → Storage (URL assinada), sem o limite de 4,5 MB.
+        const prep = await prepararCotacao(programaId, rubricaId, file.name);
+        if ("error" in prep) { setErro(prep.error); return; }
+        const { error: upErr } = await createBrowserClient().storage.from("comprovantes").uploadToSignedUrl(prep.caminho, prep.token, file, { contentType: file.type || undefined });
+        if (upErr) { setErro("Não consegui subir o arquivo: " + (upErr.message || "erro")); return; }
+        const r = await registrarCotacao(programaId, rubricaId, prep.caminho, file.name, file.type || null);
+        if (r.error) { setErro(r.error); return; }
+        onRefresh();
+      } catch (e) {
+        setErro("Falha ao subir o arquivo: " + ((e as Error)?.message || "erro inesperado"));
+      }
     });
   }
   async function ver(id: string) { const u = await urlCotacao(id); if (u) window.open(u, "_blank"); }

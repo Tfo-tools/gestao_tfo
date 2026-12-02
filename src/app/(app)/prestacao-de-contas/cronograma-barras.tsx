@@ -2,8 +2,9 @@
 
 import { useMemo, useState, useTransition, useLayoutEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { prepararEntrega, registrarEntrega, removerEntrega, urlEvidenciaEntrega } from "./entregas-evidencia-actions";
+import { prepararEntrega, registrarEntrega, registrarEntregaServidor, removerEntrega, urlEvidenciaEntrega } from "./entregas-evidencia-actions";
 import { createClient as createBrowserClient } from "@/lib/supabase/client";
+import { fileParaBase64, LIMITE_UPLOAD_SERVIDOR } from "@/lib/arquivo-base64";
 import type { CronogramaEntregas, AtividadeBarra, RubricaDaAtividade } from "@/lib/prestacao-entregas";
 
 const fmt = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -383,17 +384,33 @@ function LancarEntrega({ programaId, atividadeId, rubricas, mesPrevisto, onRefre
     setErro(null);
     const file = arquivo;
     start(async () => {
-      // Upload direto navegador → Storage (URL assinada): sem o limite de 4,5 MB do servidor.
-      const prep = await prepararEntrega(atividadeId, rubricaId, file.name);
-      if ("error" in prep) { setErro(prep.error); return; }
-      const { error: upErr } = await createBrowserClient().storage.from("comprovantes").uploadToSignedUrl(prep.caminho, prep.token, file, { contentType: file.type || undefined });
-      if (upErr) { setErro("Não consegui subir a evidência: " + (upErr.message || "erro")); return; }
-      const r = await registrarEntrega({
-        programaId, atividadeId, rubricaId, mesPrevisto, dataReal: data, valor,
-        caminho: prep.caminho, nome: file.name, mime: file.type || null,
-      });
-      if (r.error) { setErro(r.error); return; }
-      setAbrir(false); setArquivo(null); setValor(""); onRefresh();
+      try {
+        // Arquivos pequenos sobem PELO SERVIDOR do app (mesma origem) — confiável onde o upload
+        // direto no Storage é bloqueado por rede/antivírus/extensão.
+        if (file.size <= LIMITE_UPLOAD_SERVIDOR) {
+          const dataBase64 = await fileParaBase64(file);
+          const r = await registrarEntregaServidor({
+            programaId, atividadeId, rubricaId, mesPrevisto, dataReal: data, valor,
+            nome: file.name, mime: file.type || null, dataBase64,
+          });
+          if (r.error) { setErro(r.error); return; }
+          setAbrir(false); setArquivo(null); setValor(""); onRefresh();
+          return;
+        }
+        // Arquivos grandes: upload direto navegador → Storage (URL assinada), sem o limite de 4,5 MB.
+        const prep = await prepararEntrega(atividadeId, rubricaId, file.name);
+        if ("error" in prep) { setErro(prep.error); return; }
+        const { error: upErr } = await createBrowserClient().storage.from("comprovantes").uploadToSignedUrl(prep.caminho, prep.token, file, { contentType: file.type || undefined });
+        if (upErr) { setErro("Não consegui subir a evidência: " + (upErr.message || "erro")); return; }
+        const r = await registrarEntrega({
+          programaId, atividadeId, rubricaId, mesPrevisto, dataReal: data, valor,
+          caminho: prep.caminho, nome: file.name, mime: file.type || null,
+        });
+        if (r.error) { setErro(r.error); return; }
+        setAbrir(false); setArquivo(null); setValor(""); onRefresh();
+      } catch (e) {
+        setErro("Falha ao subir a evidência: " + ((e as Error)?.message || "erro inesperado"));
+      }
     });
   }
 
