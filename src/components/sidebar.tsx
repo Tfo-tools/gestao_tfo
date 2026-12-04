@@ -6,7 +6,6 @@ import { useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   IconHome,
-  IconInbox,
   IconBox,
   IconUsers,
   IconLayers,
@@ -92,7 +91,6 @@ function montarGrupos(cenarios: CenarioMenu[], papel: string): { titulo: string;
       titulo: "",
       items: [
         { kind: "link", href: "/", label: "Visão Geral", icon: IconHome },
-        { kind: "link", href: "/entrada", label: "Caixa de entrada", icon: IconInbox },
         { kind: "link", href: "/tarefas", label: "Tarefas", icon: IconCheckSquare },
         { kind: "link", href: "/agenda", label: "Agenda", icon: IconCalendar },
         { kind: "link", href: "/viagens", label: "Viagens", icon: IconPlane },

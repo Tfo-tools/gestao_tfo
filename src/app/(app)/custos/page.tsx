@@ -18,7 +18,10 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const { data: perfilAtual } = user ? await supabase.from("profiles").select("nome").eq("id", user.id).single() : { data: null };
+  const { data: perfilAtual } = user ? await supabase.from("profiles").select("nome, papel").eq("id", user.id).single() : { data: null };
+  const papel = perfilAtual?.papel ?? "socia";
+  const podeCentelha = papel === "socia" || papel === "equipe";
+  const podeDocumentos = papel === "socia";
 
   const [{ data: planoContas }, { data: despesas }, { data: profiles }, { data: todasDespesasContas }, { data: mesesFechadosRaw }, { data: meiosPagamento }] =
     await Promise.all([
@@ -57,6 +60,8 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
 
   // Programas que uma despesa pode comprovar (pago com o recurso deles → prestação de contas).
   const { data: programas } = await supabase.from("programas_investimento").select("id, nome").order("nome");
+  // Rúbricas por programa — pra caixa de entrada anexar uma cotação à rúbrica certa.
+  const { data: rubricas } = await supabase.from("programa_rubricas").select("id, nome, programa_id").order("nome");
 
   // Viagens, pra vincular um gasto (Uber, etc.) à viagem — aí ele conta no total dela.
   const { data: viagensRaw } = await supabase
@@ -88,7 +93,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
 
   return (
     <div className="flex flex-col gap-5">
-    <CaixaEntrada documentos={(entradaDocs ?? []) as DocumentoEntrada[]} planoContas={planoContas ?? []} pagadores={pagadores} viagens={viagens} usoPorConta={usoPorConta} />
+    <CaixaEntrada documentos={(entradaDocs ?? []) as DocumentoEntrada[]} planoContas={planoContas ?? []} pagadores={pagadores} viagens={viagens} usoPorConta={usoPorConta} programas={programas ?? []} rubricas={rubricas ?? []} podeCentelha={podeCentelha} podeDocumentos={podeDocumentos} />
     {/* Duas colunas da mesma largura: a lista de pendentes empilha a informação de cada lançamento
         pra caber ao lado do formulário sem rolar a página. */}
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">

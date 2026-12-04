@@ -8,6 +8,7 @@ import { lerNotaFiscal, notaIaConfigurada, type NotaExtraida } from "@/lib/custo
 import { gerarAcertoAvulso, rateioIgual, salvarRateio } from "@/lib/acertos-socias";
 import { enviarPush } from "@/lib/push";
 import { hojeSP } from "@/lib/rotinas";
+import { carregarCronogramaEntregas } from "@/lib/prestacao-entregas";
 
 const BUCKET = "comprovantes";
 type TipoDoc = "fatura" | "comprovante_pagamento";
@@ -193,6 +194,133 @@ export async function lancarDoDocumento(input: {
   revalidatePath("/custos");
   revalidatePath("/custos/extrato");
   if (input.viagem_id) revalidatePath(`/viagens/${input.viagem_id}`);
+  return { error: null };
+}
+
+/** Lê o documento pendente, garantindo que ainda está na caixa de entrada. */
+async function docPendente(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  docId: string,
+) {
+  const { data: doc } = await supabase
+    .from("entrada_documentos")
+    .select("caminho_arquivo, nome_arquivo, tipo_mime, tamanho_bytes, status")
+    .eq("id", docId)
+    .maybeSingle();
+  if (!doc) return { doc: null, error: "Documento não encontrado." as string };
+  if (doc.status !== "pendente") return { doc: null, error: "Esse documento já foi tratado." as string };
+  return { doc, error: null };
+}
+
+/** CENTELHA — cotação: anexa o documento como cotação de uma rúbrica do programa. */
+export async function cotacaoDoDocumento(input: { docId: string; programaId: string; rubricaId: string }): Promise<{ error: string | null }> {
+  if (!input.programaId || !input.rubricaId) return { error: "Escolha o programa e a rúbrica." };
+  const supabase = await createClient();
+  const admin = createAdminClient();
+  const { doc, error: erroDoc } = await docPendente(supabase, input.docId);
+  if (erroDoc || !doc) return { error: erroDoc };
+
+  const nome = nomeArquivoSeguro(doc.nome_arquivo || "cotacao");
+  const destino = `cotacoes/${input.rubricaId}/${Date.now()}-${nome}`;
+  const { error: copiaErro } = await admin.storage.from(BUCKET).copy(doc.caminho_arquivo, destino);
+  if (copiaErro) return { error: "Não consegui anexar a cotação." };
+
+  const { data: { user } } = await supabase.auth.getUser();
+  const { error } = await admin.from("programa_rubrica_anexos").insert({
+    programa_id: input.programaId, rubrica_id: input.rubricaId, tipo: "cotacao",
+    caminho: destino, nome, mime: doc.tipo_mime, criado_por: user?.id ?? null,
+  });
+  if (error) { await admin.storage.from(BUCKET).remove([destino]); return { error: "Não consegui registrar a cotação." }; }
+
+  await supabase.from("entrada_documentos").update({ status: "processado" }).eq("id", input.docId);
+  await admin.storage.from(BUCKET).remove([doc.caminho_arquivo]);
+  revalidatePath("/custos");
+  revalidatePath("/prestacao-de-contas");
+  return { error: null };
+}
+
+/** Atividades (com rúbricas) de um programa, para escolher ao lançar uma evidência da caixa de entrada. */
+export async function atividadesDoPrograma(
+  programaId: string,
+): Promise<{ id: string; nome: string; rubricas: { rubricaId: string; nome: string; contrapartida: boolean }[] }[]> {
+  if (!programaId) return [];
+  const supabase = await createClient();
+  const cronograma = await carregarCronogramaEntregas(supabase, programaId);
+  return cronograma.atividades.map((a) => ({
+    id: a.id,
+    nome: `${a.codigo} — ${a.nome}`,
+    rubricas: a.rubricas.map((r) => ({ rubricaId: r.rubricaId, nome: r.nome, contrapartida: r.contrapartida })),
+  }));
+}
+
+/** CENTELHA — evidência de atividade: registra a entrega com o documento como evidência.
+ * O mês previsto é tomado como o mês da data real (entrega lançada a partir do documento). */
+export async function evidenciaDoDocumento(input: {
+  docId: string; programaId: string; atividadeId: string; rubricaId: string; dataReal: string; valor: string | null;
+}): Promise<{ error: string | null }> {
+  if (!input.programaId || !input.atividadeId || !input.rubricaId) return { error: "Escolha programa, atividade e rúbrica." };
+  if (!input.dataReal) return { error: "Informe a data real da entrega." };
+  const valorRaw = String(input.valor || "").replace(/\./g, "").replace(",", ".");
+  const valor = valorRaw ? Number(valorRaw) : null;
+  if (valor !== null && (Number.isNaN(valor) || valor < 0)) return { error: "Valor inválido." };
+
+  const supabase = await createClient();
+  const admin = createAdminClient();
+  const { doc, error: erroDoc } = await docPendente(supabase, input.docId);
+  if (erroDoc || !doc) return { error: erroDoc };
+
+  const nome = nomeArquivoSeguro(doc.nome_arquivo || "evidencia");
+  const destino = `entregas/${input.atividadeId}/${input.rubricaId}/${Date.now()}-${nome}`;
+  const { error: copiaErro } = await admin.storage.from(BUCKET).copy(doc.caminho_arquivo, destino);
+  if (copiaErro) return { error: "Não consegui anexar a evidência." };
+
+  const { data: { user } } = await supabase.auth.getUser();
+  const mes = input.dataReal.slice(0, 7);
+  const { error } = await admin.from("entregas").insert({
+    programa_id: input.programaId, atividade_id: input.atividadeId, rubrica_id: input.rubricaId,
+    mes_previsto: mes, mes_real: mes, valor,
+    evidencia_caminho: destino, evidencia_nome: nome, evidencia_mime: doc.tipo_mime, criado_por: user?.id ?? null,
+  });
+  if (error) { await admin.storage.from(BUCKET).remove([destino]); return { error: "Não consegui registrar a entrega." }; }
+
+  await supabase.from("entrada_documentos").update({ status: "processado" }).eq("id", input.docId);
+  await admin.storage.from(BUCKET).remove([doc.caminho_arquivo]);
+  revalidatePath("/custos");
+  revalidatePath("/prestacao-de-contas");
+  return { error: null };
+}
+
+/** DOCUMENTO: cria um documento na área Documentos com o arquivo recebido. */
+export async function documentoDoDocumento(input: { docId: string; nome: string }): Promise<{ error: string | null }> {
+  const titulo = input.nome.trim();
+  if (!titulo) return { error: "Dê um nome pro documento." };
+  const supabase = await createClient();
+  const admin = createAdminClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  const { doc, error: erroDoc } = await docPendente(supabase, input.docId);
+  if (erroDoc || !doc) return { error: erroDoc };
+
+  const { data: novo, error: erroNovo } = await supabase.from("documentos_empresa").insert({ nome: titulo }).select("id").single();
+  if (erroNovo || !novo) return { error: "Não consegui criar o documento (sem acesso a Documentos?)." };
+
+  const nome = nomeArquivoSeguro(doc.nome_arquivo || "documento");
+  const destino = `empresa/${novo.id}/${Date.now()}-${nome}`;
+  const { error: copiaErro } = await admin.storage.from(BUCKET).copy(doc.caminho_arquivo, destino);
+  if (copiaErro) return { error: "Criei o documento, mas não consegui anexar o arquivo." };
+
+  await supabase
+    .from("documentos_empresa")
+    .update({
+      caminho_arquivo: destino, nome_arquivo: nome, tipo_mime: doc.tipo_mime, tamanho_bytes: doc.tamanho_bytes,
+      atualizado_por: user?.id ?? null, atualizado_em: new Date().toISOString(),
+    })
+    .eq("id", novo.id);
+
+  await supabase.from("entrada_documentos").update({ status: "processado" }).eq("id", input.docId);
+  await admin.storage.from(BUCKET).remove([doc.caminho_arquivo]);
+  revalidatePath("/custos");
+  revalidatePath("/documentos");
   return { error: null };
 }
 

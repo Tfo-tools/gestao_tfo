@@ -7,9 +7,8 @@
  * débito e combinação. A divisão entre sócias é perguntada aqui (meio a meio por padrão).
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { pegarEntrada, entradaParaFile } from "@/lib/entrada-arquivo";
 import { criarLancamento, lerNotaDespesa } from "./actions";
 import { DespesaForm } from "./despesa-form";
 import { BuscaConta } from "./busca-conta";
@@ -84,19 +83,6 @@ function LancamentoGuiado({
   const [sucesso, setSucesso] = useState(false);
 
   const pagadorPadrao = usuarioAtual && pagadores.includes(usuarioAtual) ? usuarioAtual : null;
-
-  // Veio da Caixa de entrada ("nova despesa"): o arquivo foi guardado lá e é lido aqui pela IA.
-  useEffect(() => {
-    const reg = pegarEntrada();
-    if (reg) {
-      try {
-        lerNota(entradaParaFile(reg));
-      } catch {
-        /* se falhar, a tela segue normal, vazia */
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   async function lerNota(file: File) {
     setAviso(null);
