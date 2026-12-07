@@ -44,19 +44,28 @@ export function Matriz({ matriz }: { matriz: MatrizEntreSocias }) {
 
   const nomes = subtotais.map((s) => s.devedora);
   const grossMes = (dev: string, m: string) => subtotais.find((s) => s.devedora === dev)?.porMes[m] ?? 0;
+  // Mês vigente em São Paulo. As tarjas de depósito ficam só nos meses em aberto ATÉ o mês atual —
+  // mês à frente a gente antecipa clicando direto na célula da tabela acima, não aqui embaixo.
+  const mesVigente = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }).slice(0, 7);
   const tarjas = meses
     .map((m) => {
       const itensMes = linhas
         .map((l) => l.porMes[m])
         .filter((c): c is NonNullable<typeof c> => !!c && !c.pago)
         .map((c) => ({ despesaId: c.despesaId, numeroParcela: c.numeroParcela }));
+      const g0 = nomes[0] ? grossMes(nomes[0], m) : 0;
+      const g1 = nomes[1] ? grossMes(nomes[1], m) : 0;
       let net = 0;
-      if (nomes.length === 2) net = r2(grossMes(nomes[0], m) - grossMes(nomes[1], m));
+      if (nomes.length === 2) net = r2(g0 - g1);
       const depositante = net > 0 ? nomes[0] : net < 0 ? nomes[1] : null;
       const credora = net > 0 ? nomes[1] : nomes[0];
-      return { mes: m, valor: Math.abs(net), depositante, credora, itensMes };
+      // Quando as duas devem algo no mês, o depósito é o bruto da depositante menos o que a
+      // outra devia (o desconto). Guardo os dois pra tela mostrar a conta, não só o saldo.
+      const bruto = depositante === nomes[0] ? g0 : depositante === nomes[1] ? g1 : 0;
+      const desconto = depositante === nomes[0] ? g1 : depositante === nomes[1] ? g0 : 0;
+      return { mes: m, valor: Math.abs(net), depositante, credora, itensMes, bruto, desconto };
     })
-    .filter((t) => t.itensMes.length > 0);
+    .filter((t) => t.itensMes.length > 0 && t.mes <= mesVigente);
 
   const filtro = (
     <div className="flex flex-wrap items-end gap-2">
@@ -154,7 +163,10 @@ export function Matriz({ matriz }: { matriz: MatrizEntreSocias }) {
 
           {tarjas.length > 0 && (
             <div className="flex flex-col gap-2">
-              <div className="text-[11px] font-medium uppercase tracking-wide text-text-faint">Depósito do mês (já compensado)</div>
+              <div className="flex flex-col gap-0.5">
+                <div className="text-[11px] font-medium uppercase tracking-wide text-text-faint">Depósito do mês (já compensado)</div>
+                <div className="text-[10.5px] text-text-faint">Só o mês vigente e meses em aberto anteriores. Para antecipar uma parcela futura, clique nela na tabela acima.</div>
+              </div>
               {tarjas.map((t) => (
                 <div key={t.mes} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-wine/25 bg-wine-soft/30 px-4 py-2.5">
                   <div className="text-[12.5px]">
@@ -165,6 +177,11 @@ export function Matriz({ matriz }: { matriz: MatrizEntreSocias }) {
                       </>
                     ) : (
                       "as partes se compensam — ninguém deposita"
+                    )}
+                    {t.depositante && t.desconto > 0 && (
+                      <div className="mt-0.5 text-[11px] text-text-muted">
+                        <span className="font-mono">{fmt(t.bruto)}</span> que {cap(t.depositante)} devia − <span className="font-mono">{fmt(t.desconto)}</span> que {cap(t.credora)} devia
+                      </div>
                     )}
                   </div>
                   <button
