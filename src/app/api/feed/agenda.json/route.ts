@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   carregarAgendaCombinada,
-  carregarAvisoOrganizar,
   carregarPendencias,
   dataLocal,
   eventosDoPerfil,
@@ -10,7 +9,6 @@ import {
   lembretesDeHoje,
   proximoAlarme,
   resolverPerfil,
-  textoAvisoOrganizar,
   textoEvento,
   textoResumoHoje,
 } from "@/lib/agenda-combinada";
@@ -37,10 +35,7 @@ const HORA_SEMENTE = "08:01";
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token");
-  // Dois tokens aceitos: o do Atalho (ICS_FEED_TOKEN) e um exclusivo pro Muse (MUSE_FEED_TOKEN),
-  // revogável sozinho se a URL vazar pela Meta, sem derrubar o Atalho do iPhone.
-  const tokensValidos = [process.env.ICS_FEED_TOKEN, process.env.MUSE_FEED_TOKEN].filter(Boolean);
-  if (!token || !tokensValidos.includes(token)) {
+  if (!token || token !== process.env.ICS_FEED_TOKEN) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
@@ -68,18 +63,10 @@ export async function GET(request: NextRequest) {
     // contas só para sócias. Sem usuario, segue o resumo combinado (de todas).
     if (!(proximos > 0)) {
       const perfil = await resolverPerfil(request.nextUrl.searchParams.get("usuario"));
-      // &semAgenda=1: omite o bloco de compromissos (o Muse monta a agenda do calendário da pessoa).
-      // &organizar=1: anexa o aviso de aprovar sugestões e ajustar tarefas sem prazo.
-      const semAgenda = request.nextUrl.searchParams.get("semAgenda") === "1";
       const eventosDoDia = perfil ? eventosDoPerfil(eventos, perfil.id) : eventos;
       const pend = await carregarPendencias(perfil ? { perfilId: perfil.id, contas: perfil.papel === "socia", tarefas: true } : {});
       // Sem links no WhatsApp (ele não faz "clique aqui"); o link clicável fica no evento do Calendário.
-      let texto = textoResumoHoje(eventosDoDia, pend, { comLinks: false, semAgenda });
-      if (request.nextUrl.searchParams.get("organizar") === "1") {
-        const aviso = textoAvisoOrganizar(await carregarAvisoOrganizar());
-        if (aviso) texto += `\n\n${aviso}`;
-      }
-      return textoPlano(texto);
+      return textoPlano(textoResumoHoje(eventosDoDia, pend, { comLinks: false }));
     }
 
     const emBreve = eventosEmBreve(eventos, proximos);
