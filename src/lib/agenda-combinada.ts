@@ -219,6 +219,27 @@ export async function carregarPendencias(filtro: FiltroPendencias = {}): Promise
   return itens;
 }
 
+/** Contadores do "organizar": sugestões de tarefa aguardando aprovação e tarefas abertas sem prazo
+ * (as que precisam de ajuste pra entrar no fluxo). Alimenta o aviso diário de organização. */
+export async function carregarAvisoOrganizar(): Promise<{ sugestoes: number; semPrazo: number }> {
+  const supabase = createAdminClient();
+  const [{ count: sugestoes }, { count: semPrazo }] = await Promise.all([
+    supabase.from("sugestoes_tarefa").select("id", { count: "exact", head: true }).eq("status", "pendente"),
+    supabase.from("tarefas").select("id", { count: "exact", head: true }).neq("status", "feito").is("prazo", null).is("parent_id", null),
+  ]);
+  return { sugestoes: sugestoes ?? 0, semPrazo: semPrazo ?? 0 };
+}
+
+/** Linha de aviso pra organizar as tarefas: aprovar sugestões e ajustar as sem prazo. Null quando não
+ * há nada a organizar — pra não poluir a mensagem com "0 a aprovar". */
+export function textoAvisoOrganizar(dados: { sugestoes: number; semPrazo: number }): string | null {
+  const partes: string[] = [];
+  if (dados.sugestoes > 0) partes.push(`${dados.sugestoes} sugest${dados.sugestoes === 1 ? "ão" : "ões"} a aprovar`);
+  if (dados.semPrazo > 0) partes.push(`${dados.semPrazo} sem prazo a ajustar`);
+  if (partes.length === 0) return null;
+  return `🧩 *Organizar tarefas:* ${partes.join(" · ")}\n   ↳ ${urlBaseApp()}/tarefas`;
+}
+
 /** "Mãe › atividade" quando é subtarefa; só o título quando é tarefa. */
 export function rotuloTarefa(titulo: string, tituloMae?: string | null): string {
   return tituloMae ? `${tituloMae} › ${titulo}` : titulo;
@@ -237,11 +258,15 @@ export async function carregarMaes(parentIds: (string | null)[]): Promise<Map<st
  * existe "clique aqui" com hiperlink escondido, só o endereço mesmo vira clicável. No push fica sem
  * (a notificação já abre o app).
  */
-export function textoResumoHoje(eventos: EventoAgenda[], pendencias: Pendencia[] = [], opcoes: { comLinks?: boolean } = {}) {
+export function textoResumoHoje(eventos: EventoAgenda[], pendencias: Pendencia[] = [], opcoes: { comLinks?: boolean; semAgenda?: boolean } = {}) {
   const deHoje = eventosDeHoje(eventos);
   const blocos: string[] = [];
 
-  if (deHoje.length === 0) {
+  // semAgenda: a agenda deste link vem de outra fonte (o Muse monta do calendário da pessoa). O bloco
+  // de compromissos é omitido de propósito — sobram só tarefas e pagamentos.
+  if (opcoes.semAgenda) {
+    blocos.push("☀️ Bom dia! Tarefas e pagamentos de hoje:");
+  } else if (deHoje.length === 0) {
     blocos.push("☀️ Bom dia! Nenhum compromisso na agenda hoje.");
   } else {
     const linhas = deHoje.map((e) => `${e.diaTodo ? "Dia todo" : horaLocal(e.inicioIso)} — ${e.titulo} (${e.origem})`);
@@ -255,6 +280,11 @@ export function textoResumoHoje(eventos: EventoAgenda[], pendencias: Pendencia[]
   if (atrasadas.length > 0) blocos.push(`⚠️ Atrasadas (ficam aqui até concluir):\n${atrasadas.map(linha).join("\n")}`);
   if (vencemHoje.length > 0) blocos.push(`Vence hoje:\n${vencemHoje.map(linha).join("\n")}`);
   if (vencemAmanha.length > 0) blocos.push(`Vence amanhã:\n${vencemAmanha.map(linha).join("\n")}`);
+
+  // Link sem agenda e sem nenhuma pendência: diz que não há o que cobrar, em vez de parar no "Bom dia".
+  if (opcoes.semAgenda && atrasadas.length === 0 && vencemHoje.length === 0 && vencemAmanha.length === 0) {
+    blocos.push("Nada a pagar e nenhuma tarefa com prazo hoje. 🙌");
+  }
 
   return blocos.join("\n\n");
 }
