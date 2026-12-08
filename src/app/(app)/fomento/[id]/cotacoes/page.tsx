@@ -74,7 +74,8 @@ export default async function CotacoesProgramaPage({ params }: { params: Promise
       teto: tetoPorRubrica.get(rubrica_id) ?? 0,
       itens,
     }))
-    .sort((a, b) => a.codigo.localeCompare(b.codigo));
+    // Rúbricas sem código RFQ (ex.: remanejada) vão para o fim.
+    .sort((a, b) => (a.codigo || "￿").localeCompare(b.codigo || "￿"));
 
   const temCotacao = cotacoes.length > 0;
 
@@ -113,6 +114,7 @@ export default async function CotacoesProgramaPage({ params }: { params: Promise
               <tbody>
                 {rubricas.map((r) => {
                   const porFornecedor = new Map(r.itens.map((c) => [c.fornecedor, c]));
+                  const naoContratar = r.itens.length > 0 && r.itens.every((c) => c.status === "nao_contratar");
                   const comparaveis = r.itens.filter(
                     (c) => c.status === "proposta" && c.periodicidade === "total" && c.valor != null && c.valor <= r.teto,
                   );
@@ -124,15 +126,32 @@ export default async function CotacoesProgramaPage({ params }: { params: Promise
                         <span className="font-medium">{r.curta}</span>
                       </td>
                       <td className="py-2.5 pr-3 whitespace-nowrap text-text-muted">{fmtR$(r.teto)}</td>
-                      {fornecedores.map((f) => (
-                        <td key={f} className="py-2.5 pr-3 whitespace-nowrap">
-                          <Celula cot={porFornecedor.get(f)} teto={r.teto} ehMenor={menor != null && porFornecedor.get(f)?.valor === menor} />
+                      {naoContratar ? (
+                        <td className="py-2.5 pr-3 text-text-faint italic" colSpan={fornecedores.length}>
+                          não vamos contratar — verba mantida no total do orçamento
                         </td>
-                      ))}
+                      ) : (
+                        fornecedores.map((f) => (
+                          <td key={f} className="py-2.5 pr-3 whitespace-nowrap">
+                            <Celula cot={porFornecedor.get(f)} teto={r.teto} ehMenor={menor != null && porFornecedor.get(f)?.valor === menor} />
+                          </td>
+                        ))
+                      )}
                     </tr>
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-border align-top">
+                  <td className="py-2.5 pr-3 font-semibold">Total dos tetos (rúbricas desta tela)</td>
+                  <td className="py-2.5 pr-3 whitespace-nowrap font-semibold">
+                    {fmtR$(rubricas.reduce((s, r) => s + r.teto, 0))}
+                  </td>
+                  <td className="py-2.5 pr-3 text-text-faint" colSpan={fornecedores.length}>
+                    soma dos tetos acima — compare com o que você está contratando
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
 
