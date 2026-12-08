@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition, useLayoutEffect, useRef } from "react
 import { useRouter } from "next/navigation";
 import { prepararEntrega, registrarEntrega, registrarEntregaServidor, removerEntrega, urlEvidenciaEntrega } from "./entregas-evidencia-actions";
 import { createClient as createBrowserClient } from "@/lib/supabase/client";
-import { fileParaBase64, LIMITE_UPLOAD_SERVIDOR } from "@/lib/arquivo-base64";
+import { LIMITE_UPLOAD_SERVIDOR } from "@/lib/arquivo-base64";
 import type { CronogramaEntregas, AtividadeBarra, RubricaDaAtividade } from "@/lib/prestacao-entregas";
 
 const fmt = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -403,10 +403,9 @@ function LancarEntrega({ programaId, atividadeId, rubricas, mesPrevisto, onRefre
         // Arquivos pequenos sobem PELO SERVIDOR do app (mesma origem) — confiável onde o upload
         // direto no Storage é bloqueado por rede/antivírus/extensão.
         if (file.size <= LIMITE_UPLOAD_SERVIDOR) {
-          const dataBase64 = await fileParaBase64(file);
           const r = await registrarEntregaServidor({
             programaId, atividadeId, rubricaId, mesPrevisto, dataReal: data, valor,
-            nome: file.name, mime: file.type || null, dataBase64,
+            nome: file.name, mime: file.type || null, arquivo: file,
           });
           if (r.error) { setErro(r.error); return; }
           setAbrir(false); setArquivo(null); setValor(""); onRefresh();

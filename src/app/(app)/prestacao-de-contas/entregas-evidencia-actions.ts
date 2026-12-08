@@ -83,20 +83,21 @@ export async function registrarEntrega(args: {
  */
 export async function registrarEntregaServidor(args: {
   programaId: string; atividadeId: string; rubricaId: string; mesPrevisto: string; dataReal: string;
-  valor: string | null; nome: string; mime: string | null; dataBase64: string;
+  valor: string | null; nome: string; mime: string | null; arquivo: File;
 }): Promise<{ error: string | null }> {
-  const { programaId, atividadeId, rubricaId, mesPrevisto, dataReal, mime, dataBase64 } = args;
+  const { programaId, atividadeId, rubricaId, mesPrevisto, dataReal, mime, arquivo } = args;
   const valorRaw = String(args.valor || "").replace(/\./g, "").replace(",", ".");
   const valor = valorRaw ? Number(valorRaw) : null;
   if (!programaId || !atividadeId || !rubricaId || !/^\d{4}-\d{2}$/.test(mesPrevisto)) return { error: "Dados da entrega incompletos." };
   if (!dataReal) return { error: "Informe a data real da entrega." };
   if (valor !== null && (Number.isNaN(valor) || valor < 0)) return { error: "Valor inválido." };
-  if (!dataBase64) return { error: "Evidência não enviada." };
+  if (!arquivo) return { error: "Evidência não enviada." };
   const supabase = await createClient();
   const erro = await exigirEquipe(supabase);
   if (erro) return { error: erro };
-  let buffer: Buffer;
-  try { buffer = Buffer.from(dataBase64, "base64"); } catch { return { error: "Arquivo inválido." }; }
+  // Recebe o File direto (transportado como FormData) em vez de base64: string base64 grande
+  // estoura o limite de arrays do React 19.2 ao decodificar os argumentos da server action.
+  const buffer = Buffer.from(await arquivo.arrayBuffer());
   if (!buffer.length) return { error: "Arquivo vazio." };
   const admin = createAdminClient();
   const nome = nomeArquivoSeguro(args.nome || "evidencia");

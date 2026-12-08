@@ -40,16 +40,18 @@ export async function prepararCotacao(programaId: string, rubricaId: string, nom
  * direto no Storage é bloqueado (rede/antivírus/extensão). Só para arquivos pequenos: o corpo
  * do server action tem limite ~4,5 MB na Vercel, então o cliente só chama isto até ~3 MB.
  */
-export async function subirCotacaoServidor(programaId: string, rubricaId: string, nomeArquivo: string, mime: string | null, dataBase64: string): Promise<{ error: string | null }> {
+export async function subirCotacaoServidor(programaId: string, rubricaId: string, arquivo: File): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const erro = await exigirEquipe(supabase);
   if (erro) return { error: erro };
-  if (!programaId || !rubricaId || !dataBase64) return { error: "Dados da cotação incompletos." };
-  let buffer: Buffer;
-  try { buffer = Buffer.from(dataBase64, "base64"); } catch { return { error: "Arquivo inválido." }; }
+  if (!programaId || !rubricaId || !arquivo) return { error: "Dados da cotação incompletos." };
+  // Recebe o File direto (transportado como FormData pela server action) em vez de base64: string
+  // base64 grande estoura o limite de arrays do React 19.2 ao decodificar os argumentos.
+  const buffer = Buffer.from(await arquivo.arrayBuffer());
   if (!buffer.length) return { error: "Arquivo vazio." };
   const admin = createAdminClient();
-  const nome = nomeArquivoSeguro(nomeArquivo || "cotacao");
+  const nome = nomeArquivoSeguro(arquivo.name || "cotacao");
+  const mime = arquivo.type || null;
   const caminho = `cotacoes/${rubricaId}/${Date.now()}-${nome}`;
   const { error: upErr } = await admin.storage.from(BUCKET).upload(caminho, buffer, { contentType: mime || undefined, upsert: false });
   if (upErr) { console.error("subirCotacaoServidor:", upErr); return { error: "Não consegui subir o arquivo no servidor." }; }

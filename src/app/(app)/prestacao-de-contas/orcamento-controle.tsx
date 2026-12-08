@@ -6,7 +6,7 @@ import { definirNegociado } from "./entregas-actions";
 import { atribuirRubrica } from "./planilha-actions";
 import { prepararCotacao, registrarCotacao, subirCotacaoServidor, removerCotacao, urlCotacao, type CotacaoAnexo } from "./cotacao-actions";
 import { createClient as createBrowserClient } from "@/lib/supabase/client";
-import { fileParaBase64, LIMITE_UPLOAD_SERVIDOR } from "@/lib/arquivo-base64";
+import { LIMITE_UPLOAD_SERVIDOR } from "@/lib/arquivo-base64";
 import { DossieCelula } from "./dossie-celula";
 import type { OrcamentoTempo, LinhaOrc, EstadoMes } from "@/lib/orcamento-tempo";
 import type { Prestacao, DespesaCel } from "@/lib/prestacao";
@@ -278,8 +278,7 @@ function ModalCotacao({
         // Arquivos pequenos sobem PELO SERVIDOR do app (mesma origem) — confiável onde o upload
         // direto no Storage é bloqueado por rede/antivírus/extensão.
         if (file.size <= LIMITE_UPLOAD_SERVIDOR) {
-          const dataBase64 = await fileParaBase64(file);
-          const r = await subirCotacaoServidor(programaId, rubricaId, file.name, file.type || null, dataBase64);
+          const r = await subirCotacaoServidor(programaId, rubricaId, file);
           if (r.error) { setErro(r.error); return; }
           onRefresh();
           return;
