@@ -133,6 +133,12 @@ export function ProgramaCard({
           >
             Orçamento proposto (por atividade/rubrica) →
           </Link>
+          <Link
+            href={`/fomento/${programa.id}/cotacoes`}
+            className="mt-1 block text-[11px] font-medium text-primary-deep underline"
+          >
+            Comparativo de cotações (preço por fornecedor) →
+          </Link>
         </div>
         <div className="flex items-center gap-2">
           <select
