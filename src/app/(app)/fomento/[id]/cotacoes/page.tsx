@@ -12,7 +12,7 @@ type Cotacao = {
   fornecedor: string;
   valor: number | null;
   periodicidade: "total" | "mensal";
-  status: "proposta" | "em_analise" | "declinou" | "sem_proposta";
+  status: "proposta" | "em_analise" | "declinou" | "sem_proposta" | "nao_contratar";
   observacao: string | null;
   ordem: number;
 };
