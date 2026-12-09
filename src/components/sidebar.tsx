@@ -121,22 +121,21 @@ function montarGrupos(cenarios: CenarioMenu[], papel: string): { titulo: string;
       titulo: "Planos",
       items: [
         { kind: "link", href: "/fomento", label: "Captação de Investimentos e Fomentos", icon: IconTrendingUp },
-        { kind: "link", href: "/indicadores", label: "Indicadores", icon: IconGauge },
-        { kind: "link", href: "/plano-mestre", label: "Plano mestre", icon: IconLayers },
+        { kind: "link", href: "/planos/produto", label: "Produto", icon: IconBox },
+        { kind: "link", href: "/planos/custos", label: "Custos", icon: IconReceipt },
         {
           kind: "link",
-          href: "/cenarios",
+          href: "/planos/cenarios",
           label: "Cenários",
           icon: IconLayers,
           filhos: cenarios.map((c) => ({
-            href: `/plano/${c.id}`,
+            href: `/planos/cenarios/${c.id}`,
             label: c.nome,
             detalhe: c.is_base ? "base" : undefined,
           })),
         },
-        // Rota própria (não /cenarios/comparar): o menu acende tudo que começa com /cenarios.
-        { kind: "link", href: "/comparar-cenarios", label: "Comparar cenários", icon: IconCompare },
-        { kind: "link", href: "/produtos", label: "Produtos", icon: IconBox },
+        { kind: "link", href: "/planos/comparar", label: "Comparar cenários", icon: IconCompare },
+        { kind: "link", href: "/planos/indicadores", label: "Indicadores", icon: IconGauge },
         // Propostas: simula o preço por perfil com as bases do plano Base e guarda a proposta (08/10/2026).
       ],
     },

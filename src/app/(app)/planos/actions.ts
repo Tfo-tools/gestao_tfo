@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { PREMISSAS_PADRAO, type Premissas, type ParametrosRegra } from "@/lib/plano-mestre";
+import { PREMISSAS_PADRAO, type Premissas, type ParametrosRegra, type ProdutoConfig } from "@/lib/plano-mestre";
 
 export type AcaoEstado = { error: string | null; ok?: boolean };
 
@@ -39,8 +39,8 @@ export async function criarPlano(_prev: AcaoEstado, formData: FormData): Promise
     .single();
 
   if (error || !novo) return { error: "Não foi possível criar o plano." };
-  revalidatePath("/plano-mestre");
-  redirect(`/plano-mestre/${novo.id}`);
+  revalidatePath("/planos/cenarios");
+  redirect(`/planos/cenarios/${novo.id}`);
 }
 
 export async function salvarPremissas(id: string, premissas: Premissas, nome?: string): Promise<AcaoEstado> {
@@ -49,8 +49,8 @@ export async function salvarPremissas(id: string, premissas: Premissas, nome?: s
   if (nome && nome.trim()) patch.nome = nome.trim();
   const { error } = await supabase.from("pm_planos").update(patch).eq("id", id);
   if (error) return { error: "Não foi possível salvar o plano." };
-  revalidatePath(`/plano-mestre/${id}`);
-  revalidatePath("/plano-mestre");
+  revalidatePath(`/planos/cenarios/${id}`);
+  revalidatePath("/planos/cenarios");
   return { error: null, ok: true };
 }
 
@@ -58,7 +58,7 @@ export async function excluirPlano(id: string): Promise<AcaoEstado> {
   const supabase = await createClient();
   const { error } = await supabase.from("pm_planos").delete().eq("id", id);
   if (error) return { error: "Não foi possível excluir o plano." };
-  revalidatePath("/plano-mestre");
+  revalidatePath("/planos/cenarios");
   return { error: null, ok: true };
 }
 
@@ -67,7 +67,7 @@ export async function definirPlanoBase(id: string): Promise<AcaoEstado> {
   await supabase.from("pm_planos").update({ is_base: false }).neq("id", id);
   const { error } = await supabase.from("pm_planos").update({ is_base: true }).eq("id", id);
   if (error) return { error: "Não foi possível marcar como plano base." };
-  revalidatePath("/plano-mestre");
+  revalidatePath("/planos/cenarios");
   return { error: null, ok: true };
 }
 
@@ -98,12 +98,12 @@ export async function salvarRegra(regra: RegraEntrada): Promise<AcaoEstado & { i
   if (regra.id) {
     const { error } = await supabase.from("pm_regras").update(dados).eq("id", regra.id);
     if (error) return { error: "Não foi possível salvar a regra." };
-    revalidatePath("/plano-mestre/regras");
+    revalidatePath("/planos/custos");
     return { error: null, ok: true, id: regra.id };
   }
   const { data, error } = await supabase.from("pm_regras").insert(dados).select("id").single();
   if (error || !data) return { error: "Não foi possível criar a regra." };
-  revalidatePath("/plano-mestre/regras");
+  revalidatePath("/planos/custos");
   return { error: null, ok: true, id: data.id };
 }
 
@@ -111,6 +111,17 @@ export async function excluirRegra(id: string): Promise<AcaoEstado> {
   const supabase = await createClient();
   const { error } = await supabase.from("pm_regras").delete().eq("id", id);
   if (error) return { error: "Não foi possível excluir a regra." };
-  revalidatePath("/plano-mestre/regras");
+  revalidatePath("/planos/custos");
+  return { error: null, ok: true };
+}
+
+export async function salvarProduto(id: string, nome: string, config: ProdutoConfig): Promise<AcaoEstado> {
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("pm_produto")
+    .update({ nome: nome.trim() || "Plataforma TFO", config, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) return { error: "Não foi possível salvar o produto." };
+  revalidatePath("/planos", "layout");
   return { error: null, ok: true };
 }

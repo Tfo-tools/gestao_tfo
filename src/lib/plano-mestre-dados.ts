@@ -41,3 +41,30 @@ export async function carregarRegras(supabase: Supa): Promise<RegraComDetalhes[]
     };
   });
 }
+
+export type ProdutoRegistro = { id: string; nome: string; config: import("@/lib/plano-mestre").ProdutoConfig };
+
+/** Produto da TFO (Service as a Software): configuração única que todos os cenários usam. */
+export async function carregarProduto(supabase: Supa): Promise<ProdutoRegistro | null> {
+  const { data } = await supabase.from("pm_produto").select("id, nome, config").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+  if (!data) return null;
+  return { id: data.id, nome: data.nome, config: data.config };
+}
+
+/** Programas cadastrados em Captação de Investimentos e Fomentos, com as parcelas que entram no caixa. */
+export async function carregarProgramasCaptacao(
+  supabase: Supa,
+): Promise<{ id: string; nome: string; tipo: string; parcelas: { mes: string; valor: number }[] }[]> {
+  const [{ data: programas }, { data: parcelas }] = await Promise.all([
+    supabase.from("programas_investimento").select("id, nome, tipo").order("created_at"),
+    supabase.from("parcelas_investimento").select("programa_id, valor, data_prevista, entra_no_caixa").order("data_prevista"),
+  ]);
+  return (programas ?? []).map((p) => ({
+    id: p.id,
+    nome: p.nome,
+    tipo: String(p.tipo),
+    parcelas: (parcelas ?? [])
+      .filter((x) => x.programa_id === p.id && x.entra_no_caixa !== false && x.data_prevista)
+      .map((x) => ({ mes: String(x.data_prevista).slice(0, 7), valor: Number(x.valor ?? 0) })),
+  }));
+}

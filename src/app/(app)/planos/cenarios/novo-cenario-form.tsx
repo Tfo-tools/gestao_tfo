@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { criarPlano, type AcaoEstado } from "./actions";
+import { criarPlano, type AcaoEstado } from "../actions";
 
 const inicial: AcaoEstado = { error: null };
 

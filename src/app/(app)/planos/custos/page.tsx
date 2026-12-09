@@ -25,9 +25,9 @@ export default async function RegrasPage() {
   return (
     <div className="max-w-[1180px]">
       <div className="mb-2 text-xs text-text-muted">
-        <Link href="/plano-mestre">Plano mestre</Link>
+        <Link href="/planos/cenarios">Cenários</Link>
       </div>
-      <h1 className="font-heading text-[22px] font-semibold">Regras de custo</h1>
+      <h1 className="font-heading text-[22px] font-semibold">Custos</h1>
       <p className="mt-1 mb-6 max-w-[760px] text-[13px] text-text-muted">
         Cada linha de custo diz como ela cresce: fixa, em degraus por faturamento ou clientes, proporcional à receita, por unidade, por
         produtividade ou por cronograma. Configure uma vez com os valores de hoje e o plano calcula o resto sozinho, em qualquer versão.

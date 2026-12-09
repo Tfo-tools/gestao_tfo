@@ -1,50 +1,52 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { NovoPlanoForm } from "./novo-plano-form";
-import { normalizarPremissas, simularPlano } from "@/lib/plano-mestre";
-import { carregarRegras } from "@/lib/plano-mestre-dados";
-import { brl, rotuloMesIso } from "./formato";
+import { NovoPlanoForm } from "./novo-cenario-form";
+import { aplicarProduto, normalizarPremissas, simularPlano } from "@/lib/plano-mestre";
+import { carregarProduto, carregarRegras } from "@/lib/plano-mestre-dados";
+import { brl, rotuloMesIso } from "../formato";
 
-export default async function PlanoMestrePage() {
+export default async function CenariosPage() {
   const supabase = await createClient();
-  const [{ data: planos }, regras] = await Promise.all([
+  const [{ data: planos }, regras, produto] = await Promise.all([
     supabase.from("pm_planos").select("id, nome, descricao, is_base, premissas, updated_at").order("created_at"),
     carregarRegras(supabase),
+    carregarProduto(supabase),
   ]);
 
   return (
     <div>
       <div className="mb-7 flex items-start justify-between gap-6">
         <div>
-          <h1 className="font-heading text-[22px] font-semibold">Plano mestre</h1>
+          <h1 className="font-heading text-[22px] font-semibold">Cenários</h1>
           <p className="mt-1 max-w-[680px] text-[13px] text-text-muted">
-            Um plano só da empresa: vendas, custo do serviço prestado, vendas e marketing, P&amp;D e administrativo, mês a mês. Cada
-            programa (fomento, aceleradora, investimento) é uma versão deste plano, não um plano novo.
+            Cada cenário é uma versão do plano da empresa: testes, vendas por fase, custos e programas (fomento, aceleradora,
+            investimento). O produto e as regras de custo são os mesmos para todos.
           </p>
         </div>
-        <Link href="/plano-mestre/regras" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
-          Regras de custo
-        </Link>
+        <div className="flex gap-2">
+          <Link href="/planos/produto" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
+            Produto
+          </Link>
+          <Link href="/planos/custos" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
+            Custos
+          </Link>
+          <Link href="/planos/comparar" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
+            Comparar
+          </Link>
+        </div>
       </div>
 
       <div className="mb-6">
         <NovoPlanoForm planos={(planos ?? []).map((p) => ({ id: p.id, nome: p.nome, is_base: p.is_base }))} />
       </div>
 
-      {(planos ?? []).length === 0 && (
-        <p className="rounded-xl border border-border bg-surface p-6 text-sm text-text-muted">
-          Nenhum plano ainda. Crie o primeiro: ele já vem com as premissas de partida (testes a partir de jan/2027, consultoria a R$ 400/h,
-          mensalidade base de R$ 800) para você ajustar.
-        </p>
-      )}
-
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {(planos ?? []).map((p) => {
-          const r = simularPlano(normalizarPremissas(p.premissas), regras);
+          const r = simularPlano(aplicarProduto(normalizarPremissas(p.premissas), produto?.config), regras);
           return (
             <Link
               key={p.id}
-              href={`/plano-mestre/${p.id}`}
+              href={`/planos/cenarios/${p.id}`}
               className="block rounded-xl border border-border bg-surface p-5 no-underline hover:border-primary-fill"
             >
               <div className="flex items-center justify-between">
@@ -55,6 +57,8 @@ export default async function PlanoMestrePage() {
               <dl className="mt-4 grid grid-cols-2 gap-y-2 text-xs">
                 <dt className="text-text-muted">Necessidade de caixa</dt>
                 <dd className="text-right font-semibold text-text">{r.valeCaixa < 0 ? brl(-r.valeCaixa) : "—"}</dd>
+                <dt className="text-text-muted">Aportes de programas</dt>
+                <dd className="text-right font-semibold text-text">{r.totalAportes > 0 ? brl(r.totalAportes) : "—"}</dd>
                 <dt className="text-text-muted">Resultado positivo a partir de</dt>
                 <dd className="text-right font-semibold text-text">{r.breakEven ? rotuloMesIso(r.breakEven) : "não chega"}</dd>
                 <dt className="text-text-muted">Clientes no fim</dt>

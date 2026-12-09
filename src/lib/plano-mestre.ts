@@ -134,6 +134,43 @@ export type Fase = {
   mix: Record<string, number>; // porte -> peso (%)
 };
 
+export type ParcelaPrograma = { mes: string; valor: number };
+
+export type TipoPrograma = "mutuo_conversivel" | "equity" | "subvencao" | "outro";
+
+export type ConversaoMutuo = {
+  teto: number; // valuation máximo de conversão
+  desconto_pct: number; // desconto sobre o pré-money da rodada (0.25)
+  rodada_minima: number; // rodada mínima que dispara a conversão
+  prazo_meses: number; // prazo do mútuo
+  multiplo_receita: number; // sem rodada: múltiplo da receita dos 12 meses anteriores ao vencimento
+  piso: number; // sem rodada: valuation mínimo
+  adicional_pct: number; // adicional de aceleração (0.01)
+};
+
+export type ProgramaCenario = {
+  id: string;
+  nome: string;
+  tipo: TipoPrograma;
+  /** Programa cadastrado em Captação de Investimentos e Fomentos, quando veio de lá. */
+  programa_id?: string | null;
+  parcelas: ParcelaPrograma[];
+  conversao?: ConversaoMutuo;
+  valuation_pre?: number; // equity
+};
+
+export type Rodada = { ativa: boolean; mes: string; valor: number; valuation_pre: number };
+
+export const CONVERSAO_WOW: ConversaoMutuo = {
+  teto: 5_000_000,
+  desconto_pct: 0.25,
+  rodada_minima: 500_000,
+  prazo_meses: 36,
+  multiplo_receita: 1.5,
+  piso: 2_500_000,
+  adicional_pct: 0.01,
+};
+
 export type Premissas = {
   inicio: string; // "AAAA-MM"
   horizonte_meses: number;
@@ -151,6 +188,8 @@ export type Premissas = {
   imposto: { modo: "fixo" | "simples"; aliquota: number };
   incluir_evolucao: boolean;
   regras_desligadas: string[];
+  programas: ProgramaCenario[];
+  rodada: Rodada;
 };
 
 export const PREMISSAS_PADRAO: Premissas = {
@@ -182,6 +221,8 @@ export const PREMISSAS_PADRAO: Premissas = {
   imposto: { modo: "fixo", aliquota: 0.08 },
   incluir_evolucao: false,
   regras_desligadas: [],
+  programas: [],
+  rodada: { ativa: false, mes: "2029-07", valor: 1_000_000, valuation_pre: 9_000_000 },
 };
 
 /** Completa premissas salvas com os padrões (campos novos não quebram planos antigos). */
@@ -197,6 +238,27 @@ export function normalizarPremissas(p: Partial<Premissas> | null | undefined): P
     testes: p.testes ?? base.testes,
     fases: p.fases ?? base.fases,
     regras_desligadas: p.regras_desligadas ?? [],
+    programas: p.programas ?? [],
+    rodada: { ...base.rodada, ...(p.rodada ?? {}) },
+  };
+}
+
+/** Configuração do produto (global): entra nas premissas do cenário antes do cálculo. */
+export type ProdutoConfig = {
+  descricao?: string;
+  etapas?: string[];
+  valor_hora_consultoria: number;
+  horas: RegraHoras;
+  portes: Porte[];
+};
+
+export function aplicarProduto(p: Premissas, produto: ProdutoConfig | null | undefined): Premissas {
+  if (!produto) return p;
+  return {
+    ...p,
+    valor_hora_consultoria: produto.valor_hora_consultoria ?? p.valor_hora_consultoria,
+    horas: { ...p.horas, ...(produto.horas ?? {}) },
+    portes: produto.portes?.length ? produto.portes : p.portes,
   };
 }
 
@@ -380,15 +442,30 @@ export type MesPlano = {
   custoTotal: number;
   porRegra: Record<string, number>;
   resultado: number;
+  aportes: number;
+  caixaSemProgramas: number;
   caixa: number;
+};
+
+export type Diluicao = {
+  programa: string;
+  tipo: TipoPrograma;
+  valor: number;
+  comRodada: { valuation: number; pct: number; adicional: number; total: number } | null;
+  semRodada: { receita12: number; valuation: number; pct: number; adicional: number; total: number; foraDoHorizonte: boolean } | null;
+  equity: number | null;
+  vale: "com_rodada" | "sem_rodada" | "equity" | "nao_dilui";
 };
 
 export type ResultadoPlano = {
   meses: MesPlano[];
   porte: { id: string; nome: string; horas: number; consultoria: number; mensalidade: number }[];
   ticketMedioMensalidade: number | null;
-  valeCaixa: number; // menor caixa acumulado (negativo = quanto precisa financiar)
+  valeCaixa: number; // menor caixa acumulado SEM programas (negativo = quanto precisa financiar)
   mesVale: string | null;
+  valeComProgramas: number; // menor caixa já com os aportes dos programas
+  totalAportes: number;
+  diluicoes: Diluicao[];
   breakEven: string | null; // primeiro mês com resultado ≥ 0 que se mantém até o fim
   receitaTotal: number;
   resultadoTotal: number;
@@ -459,6 +536,15 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
     }
     vendasPorMes.push(tot);
   }
+
+  const aportesPorMes = new Array(n).fill(0);
+  for (const prog of p.programas ?? []) {
+    for (const parc of prog.parcelas ?? []) {
+      const i = mesIndex(p.inicio, parc.mes);
+      if (i >= 0 && i < n) aportesPorMes[i] += parc.valor || 0;
+    }
+  }
+  let caixaSemProgramas = p.caixa_inicial;
 
   const meses: MesPlano[] = [];
   const historico: { receita: number; folhaOutras: number; folhaFatorR: number }[] = [];
@@ -559,7 +645,9 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
 
     const custoTotal = Object.values(custos).reduce((s, x) => s + x, 0);
     const resultado = receita - impostos - custoTotal;
-    caixa += resultado;
+    const aportes = aportesPorMes[i];
+    caixaSemProgramas += resultado;
+    caixa += resultado + aportes;
 
     meses.push({
       mes,
@@ -579,15 +667,19 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
       custoTotal,
       porRegra,
       resultado,
+      aportes,
+      caixaSemProgramas,
       caixa,
     });
   }
 
-  let valeCaixa = Math.min(p.caixa_inicial, ...meses.map((m) => m.caixa));
+  let valeCaixa = Math.min(p.caixa_inicial, ...meses.map((m) => m.caixaSemProgramas));
   let mesVale: string | null = null;
-  for (const m of meses) if (m.caixa === valeCaixa) mesVale = m.mes;
+  for (const m of meses) if (m.caixaSemProgramas === valeCaixa && mesVale === null) mesVale = m.mes;
   if (valeCaixa >= 0) mesVale = null;
   valeCaixa = Math.min(0, valeCaixa);
+  const valeComProgramas = Math.min(0, p.caixa_inicial, ...meses.map((m) => m.caixa));
+  const diluicoes = (p.programas ?? []).map((prog) => calcularDiluicao(prog, p, meses));
 
   let breakEven: string | null = null;
   for (let i = meses.length - 1; i >= 0; i--) {
@@ -613,10 +705,124 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
     ticketMedioMensalidade,
     valeCaixa,
     mesVale,
+    valeComProgramas,
+    totalAportes: aportesPorMes.reduce((a, b) => a + b, 0),
+    diluicoes,
     breakEven,
     receitaTotal: meses.reduce((s, m) => s + m.receita, 0),
     resultadoTotal: meses.reduce((s, m) => s + m.resultado, 0),
     clientesFinal: meses[meses.length - 1]?.clientesAtivos ?? 0,
     regrasUsadas: regras,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Diluição dos programas
+// ---------------------------------------------------------------------------------------------
+
+export function calcularDiluicao(prog: ProgramaCenario, p: Premissas, meses: MesPlano[]): Diluicao {
+  const valor = (prog.parcelas ?? []).reduce((s, x) => s + (x.valor || 0), 0);
+  const base: Diluicao = { programa: prog.nome, tipo: prog.tipo, valor, comRodada: null, semRodada: null, equity: null, vale: "nao_dilui" };
+  if (valor <= 0) return base;
+
+  if (prog.tipo === "equity") {
+    const pre = prog.valuation_pre ?? 0;
+    return { ...base, equity: pre > 0 ? valor / (pre + valor) : null, vale: "equity" };
+  }
+  if (prog.tipo !== "mutuo_conversivel" || !prog.conversao) return base;
+
+  const c = prog.conversao;
+  const primeiro = [...(prog.parcelas ?? [])].sort((a, b) => (a.mes < b.mes ? -1 : 1))[0]?.mes ?? p.inicio;
+  const vencimento = mesIndex(p.inicio, primeiro) + c.prazo_meses;
+
+  // Com rodada: menor valor entre o teto e o pré-money com desconto; o adicional é diluído pela rodada.
+  let comRodada: Diluicao["comRodada"] = null;
+  const r = p.rodada;
+  if (r && r.ativa && r.valor >= c.rodada_minima && r.valuation_pre > 0) {
+    const valuation = Math.min(c.teto, r.valuation_pre * (1 - c.desconto_pct));
+    const pct = valor / valuation;
+    const fatiaRodada = r.valor / (r.valuation_pre + r.valor);
+    const adicional = c.adicional_pct * (1 - fatiaRodada);
+    comRodada = { valuation, pct, adicional, total: pct + adicional };
+  }
+
+  // Sem rodada: múltiplo da receita dos 12 meses antes do vencimento, entre piso e teto.
+  const fim = Math.min(vencimento, meses.length);
+  const janela = meses.slice(Math.max(0, fim - 12), fim);
+  const receita12 = janela.reduce((s, m) => s + m.receita, 0);
+  const valuationSem = Math.min(c.teto, Math.max(c.piso, c.multiplo_receita * receita12));
+  const pctSem = valor / valuationSem;
+  const semRodada = {
+    receita12,
+    valuation: valuationSem,
+    pct: pctSem,
+    adicional: c.adicional_pct,
+    total: pctSem + c.adicional_pct,
+    foraDoHorizonte: vencimento > meses.length,
+  };
+
+  const rodadaNoPrazo = !!(r && r.ativa && mesIndex(p.inicio, r.mes) <= vencimento && comRodada);
+  return { ...base, comRodada, semRodada, vale: rodadaNoPrazo ? "com_rodada" : "sem_rodada" };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Indicadores
+// ---------------------------------------------------------------------------------------------
+
+export type Indicadores = {
+  mrrFim: number;
+  arrFim: number;
+  clientesFim: number;
+  ticketMensalidade: number | null;
+  receitaTotal: number;
+  resultadoTotal: number;
+  margemBrutaPct: number | null; // (receita − impostos − CSP) / receita
+  margemResultadoPct: number | null;
+  vendasTotal: number;
+  cac: number | null; // vendas e marketing ÷ vendas novas
+  churnMensal: number;
+  vidaMediaMeses: number | null;
+  ltv: number | null; // mensalidade × margem bruta × vida média + consultoria média × margem bruta
+  ltvCac: number | null;
+  horasConsultoriaFim: number;
+  consultorasNecessarias: number; // horas do último mês ÷ 160 h
+  breakEven: string | null;
+  necessidadeCaixa: number;
+};
+
+export function calcularIndicadores(r: ResultadoPlano, p: Premissas): Indicadores {
+  const m = r.meses;
+  const ultimo = m[m.length - 1];
+  const receitaTotal = r.receitaTotal;
+  const impostos = m.reduce((s, x) => s + x.impostos, 0);
+  const csp = m.reduce((s, x) => s + x.custos.csp, 0);
+  const sm = m.reduce((s, x) => s + x.custos.sm, 0);
+  const vendasTotal = m.reduce((s, x) => s + x.vendasNovas, 0);
+  const margemBrutaPct = receitaTotal > 0 ? (receitaTotal - impostos - csp) / receitaTotal : null;
+  const ticket = ultimo && ultimo.clientesAtivos > 0 ? ultimo.receitaMensalidade / ultimo.clientesAtivos : r.ticketMedioMensalidade;
+  const churnMensal = 1 - Math.pow(Math.max(0, Math.min(1, p.renovacao_anual_pct)), 1 / 12);
+  const vidaMediaMeses = churnMensal > 0 ? Math.min(120, 1 / churnMensal) : 120;
+  const consultoriaMedia = r.porte.length ? r.porte.reduce((s, x) => s + x.consultoria, 0) / r.porte.length : 0;
+  const ltv = ticket != null && margemBrutaPct != null ? (ticket * vidaMediaMeses + consultoriaMedia) * margemBrutaPct : null;
+  const cac = vendasTotal > 0 ? sm / vendasTotal : null;
+  return {
+    mrrFim: ultimo?.receitaMensalidade ?? 0,
+    arrFim: (ultimo?.receitaMensalidade ?? 0) * 12,
+    clientesFim: ultimo?.clientesAtivos ?? 0,
+    ticketMensalidade: ticket ?? null,
+    receitaTotal,
+    resultadoTotal: r.resultadoTotal,
+    margemBrutaPct,
+    margemResultadoPct: receitaTotal > 0 ? r.resultadoTotal / receitaTotal : null,
+    vendasTotal,
+    cac,
+    churnMensal,
+    vidaMediaMeses,
+    ltv,
+    ltvCac: ltv != null && cac && cac > 0 ? ltv / cac : null,
+    horasConsultoriaFim: ultimo?.horasConsultoria ?? 0,
+    consultorasNecessarias: (ultimo?.horasConsultoria ?? 0) / 160,
+    breakEven: r.breakEven,
+    necessidadeCaixa: -r.valeCaixa,
   };
 }
