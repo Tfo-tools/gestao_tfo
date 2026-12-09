@@ -56,6 +56,7 @@ const GRUPOS: { titulo: string; items: NavItem[]; emBreve?: ItemEmBreve[] }[] = 
   {
     titulo: "Construção de Cenários",
     items: [
+      { href: "/plano-mestre", label: "Plano mestre", icon: IconTrendingUp },
       { href: "/cenarios", label: "Cenários", icon: IconLayers },
       { href: "/relatorios?aba=planos", label: "Relatórios (Planos)", icon: IconBarChart, matchQuery: { key: "aba", value: "planos", default: "real" } },
     ],
