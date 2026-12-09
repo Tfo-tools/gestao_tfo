@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { aplicarProduto, calcularIndicadores, normalizarPremissas, simularPlano } from "@/lib/plano-mestre";
+import { aplicarProduto, calcularIndicadores, indicadoresPorAno, normalizarPremissas, simularPlano } from "@/lib/plano-mestre";
 import { carregarProduto, carregarRegras } from "@/lib/plano-mestre-dados";
 import { PainelIndicadores } from "../cenarios/[id]/paineis";
 
@@ -42,7 +42,7 @@ export default async function IndicadoresPlanosPage({ searchParams }: { searchPa
         ))}
       </div>
       <div className="rounded-xl border border-border bg-surface p-5">
-        <PainelIndicadores ind={ind} />
+        <PainelIndicadores ind={ind} anos={indicadoresPorAno(r)} />
       </div>
       <Link href={`/planos/cenarios/${atual.id}`} className="mt-3 inline-block text-xs font-medium">
         Abrir o cenário →

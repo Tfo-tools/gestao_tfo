@@ -20,7 +20,10 @@ export type Direcionador =
   | "clientes_novos"
   | "clientes_implantacao"
   | "horas_consultoria"
-  | "notas_fiscais";
+  | "notas_fiscais"
+  | "receita_12m"
+  | "receita_media_ano_anterior"
+  | "equipe_vendas";
 
 export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$" | "un" | "h" }[] = [
   { value: "receita", label: "Receita total do mês", unidade: "R$" },
@@ -31,9 +34,21 @@ export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$"
   { value: "clientes_implantacao", label: "Clientes em implantação (consultoria)", unidade: "un" },
   { value: "horas_consultoria", label: "Horas de consultoria entregues no mês", unidade: "h" },
   { value: "notas_fiscais", label: "Notas fiscais emitidas no mês", unidade: "un" },
+  { value: "receita_12m", label: "Receita dos últimos 12 meses", unidade: "R$" },
+  { value: "receita_media_ano_anterior", label: "Receita média mensal do ano anterior (revisão anual)", unidade: "R$" },
+  { value: "equipe_vendas", label: "Pessoas em vendas (sócias + equipe contratada)", unidade: "un" },
 ];
 
-export type Comportamento = "fixo" | "escala" | "percentual" | "unitario" | "capacidade" | "cronograma" | "fator_r";
+export type Comportamento =
+  | "fixo"
+  | "escala"
+  | "percentual"
+  | "unitario"
+  | "capacidade"
+  | "cronograma"
+  | "fator_r"
+  | "piso_percentual"
+  | "percentual_faixas";
 
 export const COMPORTAMENTOS: { value: Comportamento; label: string; ajuda: string }[] = [
   { value: "fixo", label: "Fixo", ajuda: "Mesmo valor todo mês, com reajuste anual opcional." },
@@ -52,6 +67,17 @@ export const COMPORTAMENTOS: { value: Comportamento; label: string; ajuda: strin
   },
   { value: "cronograma", label: "Cronograma (mês a mês)", ajuda: "Valores pontuais em meses definidos (ex.: INPI, evento, lote de desenvolvimento)." },
   {
+    value: "piso_percentual",
+    label: "Fixo por degrau com alvo em % da receita",
+    ajuda:
+      "Valor fixo que sobe por degraus (ex.: pela receita dos 12 meses) e só passa a crescer quando o % da receita ultrapassa o fixo (ex.: marketing: R$ 5–8 mil fixos, alvo de 8%).",
+  },
+  {
+    value: "percentual_faixas",
+    label: "% da receita por faixa",
+    ajuda: "Um percentual diferente da receita em cada faixa (ex.: orçamento de associações: 2%, depois 1%, depois 0,5%).",
+  },
+  {
     value: "fator_r",
     label: "Pró-labore pelo Fator R",
     ajuda: "Pró-labore mínimo para a folha dos últimos 12 meses chegar ao alvo (28%) da receita — mantém a empresa no Anexo III do Simples.",
@@ -59,6 +85,7 @@ export const COMPORTAMENTOS: { value: Comportamento; label: string; ajuda: strin
 ];
 
 export type Faixa = { ate: number; valor: number };
+export type FaixaPct = { ate: number; pct: number };
 export type Depois = { largura: number; incremento: number; fator: number };
 
 export type ParametrosRegra = {
@@ -70,6 +97,11 @@ export type ParametrosRegra = {
   capacidade?: number; // capacidade
   custo_por_pessoa?: number;
   minimo?: number;
+  franquia?: number; // capacidade: volume que já é atendido sem contratar (ex.: vendas que as sócias fecham)
+  custo_meia_pessoa?: number; // capacidade: custo quando a fração necessária é até meia pessoa (ex.: meio período)
+  equipe?: "vendas"; // capacidade: as pessoas desta regra contam como equipe de vendas
+  base_faixas?: Direcionador; // piso_percentual: direcionador das faixas do fixo
+  faixas_pct?: FaixaPct[]; // percentual_faixas
   mes_inicio?: string; // cronograma "AAAA-MM-01"
   valores?: number[];
   repetir_ultimo?: boolean;
@@ -129,8 +161,8 @@ export type Teste = { mes: string; quantidade: number; porte: string };
 export type Fase = {
   nome: string;
   inicio: string; // "AAAA-MM"
-  vendas_mes: number; // vendas no primeiro mês da fase
-  crescimento_pct: number; // crescimento mensal das vendas dentro da fase (0.05 = 5%)
+  vendas_mes: number; // modo "mrr": vendas mínimas por mês na fase (0 = a fase não vende). Modo "fases": vendas no 1º mês
+  crescimento_pct: number; // só no modo "fases": crescimento mensal das vendas dentro da fase
   mix: Record<string, number>; // porte -> peso (%)
 };
 
@@ -190,6 +222,21 @@ export type Premissas = {
   regras_desligadas: string[];
   programas: ProgramaCenario[];
   rodada: Rodada;
+  /** Como as vendas são calculadas. "mrr": % de crescimento sobre a carteira contratada, que vira número
+   * inteiro de clientes (a sobra passa para o mês seguinte) e desacelera até a receita de virada.
+   * "fases": vendas do 1º mês da fase × crescimento composto (modelo antigo). */
+  crescimento: Crescimento;
+  /** Sócias que vendem sem equipe (contam como usuárias de CRM). */
+  socias_vendas: number;
+  /** Receita média mensal do ano anterior ao início do plano (para regras com revisão anual). */
+  receita_ano_anterior_inicial: number;
+};
+
+export type Crescimento = {
+  modo: "mrr" | "fases";
+  inicial: number; // % ao mês no começo (0.10)
+  final: number; // % ao mês na receita de virada (0.06)
+  receita_virada: number; // receita dos últimos 12 meses em que o % chega ao final (R$ 4,8 mi)
 };
 
 export const PREMISSAS_PADRAO: Premissas = {
@@ -223,6 +270,9 @@ export const PREMISSAS_PADRAO: Premissas = {
   regras_desligadas: [],
   programas: [],
   rodada: { ativa: false, mes: "2029-07", valor: 1_000_000, valuation_pre: 9_000_000 },
+  crescimento: { modo: "mrr", inicial: 0.1, final: 0.06, receita_virada: 4_800_000 },
+  socias_vendas: 2,
+  receita_ano_anterior_inicial: 0,
 };
 
 /** Completa premissas salvas com os padrões (campos novos não quebram planos antigos). */
@@ -240,6 +290,7 @@ export function normalizarPremissas(p: Partial<Premissas> | null | undefined): P
     regras_desligadas: p.regras_desligadas ?? [],
     programas: p.programas ?? [],
     rodada: { ...base.rodada, ...(p.rodada ?? {}) },
+    crescimento: { ...base.crescimento, ...(p.crescimento ?? {}) },
   };
 }
 
@@ -342,6 +393,25 @@ function fatorReajuste(regra: Regra, mes: string): number {
   return Math.pow(1 + regra.reajuste_anual_pct, Math.max(0, anos));
 }
 
+/** Pessoas que uma regra de capacidade pede: inteiras + fração da última (para meio período). */
+function necessidadeCapacidade(regra: Regra, base: number): { inteiras: number; fracao: number; pessoas: number } {
+  const p = regra.parametros ?? {};
+  const cap = p.capacidade && p.capacidade > 0 ? p.capacidade : 1;
+  const precisa = Math.max(0, base - (p.franquia ?? 0)) / cap;
+  const minimo = p.minimo ?? 0;
+  if (precisa <= minimo) return { inteiras: minimo, fracao: 0, pessoas: minimo };
+  const inteiras = Math.floor(precisa + 1e-9);
+  const fracao = precisa - inteiras;
+  return { inteiras, fracao: fracao > 1e-9 ? fracao : 0, pessoas: inteiras + (fracao > 1e-9 ? 1 : 0) };
+}
+
+/** Pessoas de uma regra de capacidade no mês (0 se a regra não estiver ativa). */
+export function pessoasDaRegra(regra: Regra, mes: string, d: Direcionadores): number {
+  if (regra.comportamento !== "capacidade" || !ativaNoMes(regra, mes)) return 0;
+  const base = (regra.parametros?.base && d[regra.parametros.base]) || 0;
+  return necessidadeCapacidade(regra, base).pessoas;
+}
+
 /** Custo da regra num mês. `fatorR` traz o que a regra de pró-labore precisa (folha e receita dos
  * 11 meses anteriores); as demais regras ignoram. */
 export function custoDaRegra(
@@ -368,9 +438,21 @@ export function custoDaRegra(
       v = base * (p.valor ?? 0);
       break;
     case "capacidade": {
-      const cap = p.capacidade && p.capacidade > 0 ? p.capacidade : 1;
-      const pessoas = Math.max(p.minimo ?? 0, base > 0 ? Math.ceil(base / cap - 1e-9) : 0);
-      v = pessoas * (p.custo_por_pessoa ?? 0);
+      const { inteiras, fracao } = necessidadeCapacidade(regra, base);
+      const custo = p.custo_por_pessoa ?? 0;
+      v = inteiras * custo;
+      if (fracao > 1e-9) v += p.custo_meia_pessoa && fracao <= 0.5 + 1e-9 ? p.custo_meia_pessoa : custo;
+      break;
+    }
+    case "piso_percentual": {
+      const piso = valorEscala((p.base_faixas && d[p.base_faixas]) || 0, p.faixas ?? [], p.depois);
+      v = Math.max(piso, base * (p.percentual ?? 0));
+      break;
+    }
+    case "percentual_faixas": {
+      const faixas = [...(p.faixas_pct ?? [])].sort((a, b) => a.ate - b.ate);
+      const f = faixas.find((x) => base <= x.ate) ?? faixas[faixas.length - 1];
+      v = f ? base * f.pct : 0;
       break;
     }
     case "cronograma": {
@@ -445,6 +527,12 @@ export type MesPlano = {
   aportes: number;
   caixaSemProgramas: number;
   caixa: number;
+  carteira: number; // clientes contratados (implantação + pagando)
+  mrrContratado: number; // carteira × mensalidade (o que vira MRR quando a implantação termina)
+  crescimentoAlvo: number; // % planejado no mês (0 quando a fase não vende)
+  crescimentoEfetivo: number | null; // % que de fato aconteceu no MRR contratado
+  equipeVendas: number;
+  fatorR: number | null; // folha ÷ receita dos últimos 12 meses
 };
 
 export type Diluicao = {
@@ -503,6 +591,23 @@ function vendasDoMes(p: Premissas, idx: number): Record<string, number> {
   return out;
 }
 
+/** % de crescimento do mês: cai em linha reta do inicial ao final conforme a receita dos últimos
+ * 12 meses se aproxima da receita de virada; depois dela, fica no final. */
+export function taxaDeCrescimento(c: Crescimento, receita12: number): number {
+  const prog = c.receita_virada > 0 ? Math.min(1, Math.max(0, receita12 / c.receita_virada)) : 1;
+  return c.inicial + (c.final - c.inicial) * prog;
+}
+
+/** Clientes contratados de uma coorte num mês (em implantação + pagando), já com renovações. */
+function carteiraDaCoorte(c: Coorte, i: number, duracao: number, p: Premissas): number {
+  const k = i - c.inicio;
+  if (k < 0) return 0;
+  const qtdBase = c.teste ? c.quantidade * p.conversao_testes_pct : c.quantidade;
+  if (k < duracao) return qtdBase;
+  const renovacoes = Math.floor((k - duracao) / 12);
+  return qtdBase * Math.pow(p.renovacao_anual_pct, renovacoes);
+}
+
 export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: Regra[]): ResultadoPlano {
   const p = normalizarPremissas(premissasEntrada);
   const n = Math.max(1, Math.min(120, p.horizonte_meses));
@@ -512,29 +617,22 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
       return [po.id, { porte: po, horas, duracao: Math.max(1, Math.ceil(horas / Math.max(1, p.horas.horas_mes) - 1e-9)) }];
     }),
   );
+  const duracaoDe = (c: Coorte) => (c.teste ? Math.max(1, p.meses_teste) : (portesInfo.get(c.porte)?.duracao ?? 1));
+  const mensalidadeDe = (porte: string) => portesInfo.get(porte)?.porte.mensalidade ?? 0;
 
+  // O custo existe com ou sem programa: as linhas pagas por um programa entram no resultado,
+  // e o dinheiro do programa entra no caixa como aporte.
   const regras = todasRegras
-    .filter((r) => r.ativo && r.grupo !== "programa")
-    .filter((r) => r.grupo === "estrutura" || p.incluir_evolucao)
+    .filter((r) => r.ativo)
+    .filter((r) => r.grupo === "estrutura" || r.grupo === "programa" || p.incluir_evolucao)
     .filter((r) => !p.regras_desligadas.includes(r.id));
+  const regrasEquipeVendas = regras.filter((r) => r.comportamento === "capacidade" && r.parametros?.equipe === "vendas");
 
-  // Coortes: testes (gratuitos ou com desconto) e vendas.
+  // Coortes: testes já são conhecidos; vendas são decididas mês a mês.
   const coortes: Coorte[] = [];
   for (const t of p.testes) {
     const i = mesIndex(p.inicio, t.mes);
     if (i >= 0 && i < n && t.quantidade > 0) coortes.push({ porte: t.porte, quantidade: t.quantidade, inicio: i, teste: true });
-  }
-  const vendasPorMes: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const v = vendasDoMes(p, i);
-    let tot = 0;
-    for (const [porte, q] of Object.entries(v)) {
-      if (q > 0) {
-        coortes.push({ porte, quantidade: q, inicio: i, teste: false });
-        tot += q;
-      }
-    }
-    vendasPorMes.push(tot);
   }
 
   const aportesPorMes = new Array(n).fill(0);
@@ -549,10 +647,39 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
   const meses: MesPlano[] = [];
   const historico: { receita: number; folhaOutras: number; folhaFatorR: number }[] = [];
   let caixa = p.caixa_inicial;
+  let sobra = 0;
+  let carteiraAnterior = 0;
+  let mrrContratadoAnterior = 0;
 
   for (let i = 0; i < n; i++) {
     const mes = mesDoIndex(p.inicio, i);
     const reaj = Math.pow(1 + (p.reajuste_anual_pct || 0), Math.floor(i / 12));
+    const fase = faseNoMes(p.fases, p.inicio, i);
+    const receita12Anterior = historico.slice(-12).reduce((s, h) => s + h.receita, 0);
+
+    // Vendas do mês
+    let taxa = 0;
+    let vendasPorPorte: Record<string, number> = {};
+    if (p.crescimento.modo === "fases") {
+      vendasPorPorte = vendasDoMes(p, i);
+    } else if (fase && fase.vendas_mes > 0) {
+      taxa = taxaDeCrescimento(p.crescimento, receita12Anterior);
+      const carteiraAntes = coortes.reduce((s, c) => s + carteiraDaCoorte(c, i, duracaoDe(c), p), 0);
+      const necessario = carteiraAnterior * (1 + taxa) + sobra - carteiraAntes;
+      let vendas = Math.floor(Math.max(0, necessario) + 1e-9);
+      sobra = Math.max(0, necessario - vendas);
+      if (vendas < fase.vendas_mes) {
+        vendas = fase.vendas_mes;
+        sobra = 0;
+      }
+      const pesos = p.portes.map((po) => Math.max(0, fase.mix[po.id] ?? 0));
+      const soma = pesos.reduce((s, x) => s + x, 0);
+      if (soma > 0 && vendas > 0) p.portes.forEach((po, k) => (vendasPorPorte[po.id] = (vendas * pesos[k]) / soma));
+    }
+    for (const [porte, q] of Object.entries(vendasPorPorte)) {
+      if (q > 0) coortes.push({ porte, quantidade: q, inicio: i, teste: false });
+    }
+
     let clientesTeste = 0;
     let clientesImplantacao = 0;
     let clientesAtivos = 0;
@@ -561,6 +688,8 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
     let receitaConsultoria = 0;
     let receitaMensalidade = 0;
     let vendasNovas = 0;
+    let carteira = 0;
+    let mrrContratado = 0;
 
     for (const c of coortes) {
       const info = portesInfo.get(c.porte);
@@ -568,9 +697,13 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
       const k = i - c.inicio; // meses desde a venda
       if (k < 0) continue;
       if (k === 0 && !c.teste) vendasNovas += c.quantidade;
+      const duracao = duracaoDe(c);
+      const naCarteira = carteiraDaCoorte(c, i, duracao, p);
+      carteira += naCarteira;
+      mrrContratado += naCarteira * info.porte.mensalidade * reaj;
 
-      // Implantação: testes duram meses_teste; vendas duram horas/horas_mes.
-      const duracao = c.teste ? Math.max(1, p.meses_teste) : info.duracao;
+      // Implantação: testes duram meses_teste; vendas duram horas/horas_mes. A consultoria é paga
+      // em parcelas pelos meses da implantação (horas do mês × valor-hora).
       if (k < duracao) {
         const horasMes = c.teste ? info.horas / duracao : Math.min(p.horas.horas_mes, info.horas - k * p.horas.horas_mes);
         horas += horasMes * c.quantidade;
@@ -591,10 +724,12 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
         saidas += qtdBase * Math.pow(p.renovacao_anual_pct, renovacoes - 1) - ativos;
       }
       clientesAtivos += ativos;
-      receitaMensalidade += ativos * info.porte.mensalidade * reaj;
+      receitaMensalidade += ativos * mensalidadeDe(c.porte) * reaj;
     }
 
     const receita = receitaConsultoria + receitaMensalidade;
+    const [ano] = mes.split("-").map(Number);
+    const doAnoAnterior = meses.filter((m) => Number(m.mes.slice(0, 4)) === ano - 1);
     const d: Direcionadores = {
       receita,
       receita_consultoria: receitaConsultoria,
@@ -604,7 +739,13 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
       clientes_implantacao: clientesImplantacao + clientesTeste,
       horas_consultoria: horas,
       notas_fiscais: clientesAtivos + clientesImplantacao,
+      receita_12m: historico.slice(-11).reduce((s, h) => s + h.receita, 0) + receita,
+      receita_media_ano_anterior: doAnoAnterior.length
+        ? doAnoAnterior.reduce((s, m) => s + m.receita, 0) / 12
+        : p.receita_ano_anterior_inicial,
+      equipe_vendas: 0,
     };
+    d.equipe_vendas = p.socias_vendas + regrasEquipeVendas.reduce((s, r) => s + pessoasDaRegra(r, mes, d), 0);
 
     // Primeiro as regras que não são pró-labore pelo Fator R (a folha delas entra no cálculo).
     const porRegra: Record<string, number> = {};
@@ -629,16 +770,16 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
       folhaFatorR += v;
     }
     historico.push({ receita, folhaOutras, folhaFatorR });
+    const h12 = historico.slice(-12);
+    const rbt12 = h12.reduce((s, h) => s + h.receita, 0);
+    const folha12 = h12.reduce((s, h) => s + h.folhaOutras + h.folhaFatorR, 0);
+    const fatorR = rbt12 > 0 ? folha12 / rbt12 : null;
 
     // Imposto
     let aliquota = p.imposto.aliquota;
     let impostos = receita * aliquota;
     if (p.imposto.modo === "simples") {
-      const h12 = historico.slice(-12);
-      const rbt12 = h12.reduce((s, h) => s + h.receita, 0);
-      const folha12 = h12.reduce((s, h) => s + h.folhaOutras + h.folhaFatorR, 0);
-      const fatorR = rbt12 > 0 ? folha12 / rbt12 : 0;
-      const simples = calcularImpostoSimples(receita, rbt12, fatorR);
+      const simples = calcularImpostoSimples(receita, rbt12, fatorR ?? 0);
       aliquota = simples.aliquotaEfetiva;
       impostos = simples.impostoMensal;
     }
@@ -651,7 +792,7 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
 
     meses.push({
       mes,
-      fase: faseNoMes(p.fases, p.inicio, i)?.nome ?? null,
+      fase: fase?.nome ?? null,
       clientesTeste,
       clientesImplantacao,
       clientesAtivos,
@@ -670,7 +811,15 @@ export function simularPlano(premissasEntrada: Partial<Premissas>, todasRegras: 
       aportes,
       caixaSemProgramas,
       caixa,
+      carteira,
+      mrrContratado,
+      crescimentoAlvo: taxa,
+      crescimentoEfetivo: mrrContratadoAnterior > 0 ? mrrContratado / mrrContratadoAnterior - 1 : null,
+      equipeVendas: d.equipe_vendas,
+      fatorR,
     });
+    carteiraAnterior = carteira;
+    mrrContratadoAnterior = mrrContratado;
   }
 
   let valeCaixa = Math.min(p.caixa_inicial, ...meses.map((m) => m.caixaSemProgramas));
@@ -788,7 +937,60 @@ export type Indicadores = {
   consultorasNecessarias: number; // horas do último mês ÷ 160 h
   breakEven: string | null;
   necessidadeCaixa: number;
+  cacPaybackMeses: number | null; // meses de mensalidade (com margem bruta) para pagar o CAC
+  burnMultiple: number | null; // último ano: caixa queimado ÷ ARR novo líquido (null = não queima caixa)
+  crescimentoMedioMes: number | null; // MRR contratado, média mensal do último ano
+  mesesAbaixoFatorR: number; // meses com folha abaixo de 28% da receita (Anexo V do Simples)
+  primeiroMesAbaixoFatorR: string | null;
 };
+
+export type IndicadorAno = {
+  ano: string;
+  receita: number;
+  resultado: number;
+  caixaFim: number;
+  mrrFim: number;
+  clientesFim: number;
+  carteiraFim: number;
+  vendas: number;
+  crescimentoMedioMes: number | null;
+  burnMultiple: number | null;
+};
+
+function crescimentoMedio(inicio: number, fim: number, meses: number): number | null {
+  if (inicio <= 0 || fim <= 0 || meses <= 0) return null;
+  return Math.pow(fim / inicio, 1 / meses) - 1;
+}
+
+function burn(fatia: MesPlano[], mrrAntes: number): number | null {
+  const queima = -fatia.reduce((s, m) => s + m.resultado, 0);
+  if (queima <= 0) return null;
+  const arrNovo = ((fatia[fatia.length - 1]?.receitaMensalidade ?? 0) - mrrAntes) * 12;
+  return arrNovo > 0 ? queima / arrNovo : Infinity;
+}
+
+export function indicadoresPorAno(r: ResultadoPlano): IndicadorAno[] {
+  const out: IndicadorAno[] = [];
+  const m = r.meses;
+  for (let a = 0; a * 12 < m.length; a++) {
+    const fatia = m.slice(a * 12, a * 12 + 12);
+    const antes = a > 0 ? m[a * 12 - 1] : null;
+    const ult = fatia[fatia.length - 1];
+    out.push({
+      ano: fatia[0].mes.slice(0, 4),
+      receita: fatia.reduce((s, x) => s + x.receita, 0),
+      resultado: fatia.reduce((s, x) => s + x.resultado, 0),
+      caixaFim: ult.caixa,
+      mrrFim: ult.receitaMensalidade,
+      clientesFim: ult.clientesAtivos,
+      carteiraFim: ult.carteira,
+      vendas: fatia.reduce((s, x) => s + x.vendasNovas, 0),
+      crescimentoMedioMes: crescimentoMedio(antes?.mrrContratado ?? fatia[0].mrrContratado, ult.mrrContratado, antes ? 12 : fatia.length - 1),
+      burnMultiple: burn(fatia, antes?.receitaMensalidade ?? 0),
+    });
+  }
+  return out;
+}
 
 export function calcularIndicadores(r: ResultadoPlano, p: Premissas): Indicadores {
   const m = r.meses;
@@ -805,6 +1007,7 @@ export function calcularIndicadores(r: ResultadoPlano, p: Premissas): Indicadore
   const consultoriaMedia = r.porte.length ? r.porte.reduce((s, x) => s + x.consultoria, 0) / r.porte.length : 0;
   const ltv = ticket != null && margemBrutaPct != null ? (ticket * vidaMediaMeses + consultoriaMedia) * margemBrutaPct : null;
   const cac = vendasTotal > 0 ? sm / vendasTotal : null;
+  const abaixo = m.filter((x) => x.fatorR != null && x.receita > 0 && x.fatorR < 0.28);
   return {
     mrrFim: ultimo?.receitaMensalidade ?? 0,
     arrFim: (ultimo?.receitaMensalidade ?? 0) * 12,
@@ -824,5 +1027,10 @@ export function calcularIndicadores(r: ResultadoPlano, p: Premissas): Indicadore
     consultorasNecessarias: (ultimo?.horasConsultoria ?? 0) / 160,
     breakEven: r.breakEven,
     necessidadeCaixa: -r.valeCaixa,
+    cacPaybackMeses: cac != null && ticket != null && margemBrutaPct != null && ticket * margemBrutaPct > 0 ? cac / (ticket * margemBrutaPct) : null,
+    burnMultiple: m.length >= 12 ? burn(m.slice(-12), m[m.length - 13]?.receitaMensalidade ?? 0) : null,
+    crescimentoMedioMes: m.length >= 13 ? crescimentoMedio(m[m.length - 13].mrrContratado, ultimo.mrrContratado, 12) : null,
+    mesesAbaixoFatorR: abaixo.length,
+    primeiroMesAbaixoFatorR: abaixo[0]?.mes ?? null,
   };
 }

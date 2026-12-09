@@ -6,6 +6,7 @@ import {
   aplicarProduto,
   calcularIndicadores,
   CONVERSAO_WOW,
+  indicadoresPorAno,
   LINHAS_DRE,
   linhaDreDoCodigo,
   rotuloMes,
@@ -18,8 +19,9 @@ import {
   type Regra,
 } from "@/lib/plano-mestre";
 import { PainelProgramas, PainelIndicadores, type ProgramaCaptacao } from "./paineis";
+import { TabelaLinhas } from "./linhas";
 import { salvarPremissas } from "../../actions";
-import { CampoMes, CampoNumero, CampoPct, EtiquetaOrigem, Secao } from "../../campos";
+import { CampoMes, CampoNumero, CampoPct, Secao } from "../../campos";
 import { brl, num, pct } from "../../formato";
 
 type Props = {
@@ -44,6 +46,8 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
   const pCalculo = useMemo(() => aplicarProduto(p, produto), [p, produto]);
   const r = useMemo(() => simularPlano(pCalculo, regras), [pCalculo, regras]);
   const ind = useMemo(() => calcularIndicadores(r, pCalculo), [r, pCalculo]);
+  const porAno = useMemo(() => indicadoresPorAno(r), [r]);
+  const modoMrr = p.crescimento.modo === "mrr";
 
   function mudar(fn: (rascunho: Premissas) => void) {
     setP((atual) => {
@@ -179,16 +183,68 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
       </Secao>
 
       <Secao
+        titulo="Crescimento das vendas"
+        ajuda="O % de crescimento é aplicado sobre a carteira contratada (clientes em implantação + pagando). O resultado vira número inteiro de clientes e a sobra passa para o mês seguinte. O % cai em linha reta do inicial ao final conforme a receita dos últimos 12 meses se aproxima da receita de virada."
+      >
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px]">
+          <label className="flex items-center gap-2">
+            Modelo
+            <select
+              className="input !py-1.5 w-72"
+              value={p.crescimento.modo}
+              onChange={(e) => mudar((d) => void (d.crescimento.modo = e.target.value as "mrr" | "fases"))}
+            >
+              <option value="mrr">% de crescimento sobre a carteira (MRR)</option>
+              <option value="fases">Vendas por fase (modelo antigo)</option>
+            </select>
+          </label>
+          {modoMrr && (
+            <>
+              <label className="flex items-center gap-2">
+                No começo
+                <CampoPct valor={p.crescimento.inicial} onChange={(v) => mudar((d) => void (d.crescimento.inicial = v))} />
+                ao mês
+              </label>
+              <label className="flex items-center gap-2">
+                Chega a
+                <CampoPct valor={p.crescimento.final} onChange={(v) => mudar((d) => void (d.crescimento.final = v))} />
+                ao mês com receita de 12 meses de
+                <CampoNumero
+                  valor={p.crescimento.receita_virada}
+                  onChange={(v) => mudar((d) => void (d.crescimento.receita_virada = v))}
+                  prefixo="R$"
+                  largura="w-32"
+                />
+              </label>
+              <label className="flex items-center gap-2">
+                Sócias que vendem
+                <CampoNumero valor={p.socias_vendas} onChange={(v) => mudar((d) => void (d.socias_vendas = v))} largura="w-12" />
+              </label>
+            </>
+          )}
+        </div>
+        <p className="mt-2 text-[11px] text-text-faint">
+          Referência (internacional, sem equivalente nacional confiável): os 10% de SaaS que mais crescem avançam 10% a 17% ao mês no
+          começo e 6% a 7% ao mês na maturidade (ChartMogul). Plano base sem investidor: 10% → 6%. A virada em R$ 4,8 mi/ano é o limite
+          do Simples e o marco de escala do Sebrae.
+        </p>
+      </Secao>
+
+      <Secao
         titulo="Fases e vendas"
-        ajuda="Cada fase começa num mês, com um número de vendas no primeiro mês que cresce por mês, e um mix de porte. Vendas aqui são estimativa: ajuste até o plano fazer sentido."
+        ajuda={
+          modoMrr
+            ? "Cada fase começa num mês, com um mínimo de vendas por mês (fase com mínimo 0 não vende) e um mix de porte."
+            : "Cada fase começa num mês, com um número de vendas no primeiro mês que cresce por mês, e um mix de porte."
+        }
       >
         <table className="w-full text-[12.5px]">
           <thead>
             <tr className="border-b border-border text-left text-[11px] text-text-muted">
               <th className="py-2">Fase</th>
               <th>Início</th>
-              <th>Vendas no 1º mês</th>
-              <th>Crescimento/mês</th>
+              <th>{modoMrr ? "Vendas mínimas/mês" : "Vendas no 1º mês"}</th>
+              {!modoMrr && <th>Crescimento/mês</th>}
               {pCalculo.portes.map((po) => (
                 <th key={po.id}>Mix {po.nome}</th>
               ))}
@@ -210,9 +266,11 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
                   <td>
                     <CampoNumero valor={f.vendas_mes} onChange={(v) => set((x) => void (x.vendas_mes = v))} largura="w-16" />
                   </td>
-                  <td>
-                    <CampoPct valor={f.crescimento_pct} onChange={(v) => set((x) => void (x.crescimento_pct = v))} />
-                  </td>
+                  {!modoMrr && (
+                    <td>
+                      <CampoPct valor={f.crescimento_pct} onChange={(v) => set((x) => void (x.crescimento_pct = v))} />
+                    </td>
+                  )}
                   {pCalculo.portes.map((po) => (
                     <td key={po.id}>
                       <CampoNumero valor={f.mix[po.id] ?? 0} onChange={(v) => set((x) => void (x.mix[po.id] = v))} largura="w-14" sufixo="%" />
@@ -303,20 +361,27 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
       </Secao>
 
       <Secao titulo="Indicadores do cenário">
-        <PainelIndicadores ind={ind} />
+        <PainelIndicadores ind={ind} anos={porAno} />
       </Secao>
 
       <Secao
         titulo="Custos deste plano"
-        ajuda="As regras de cada linha valem para todos os planos. Aqui você escolhe o que entra nesta versão."
+        ajuda="Uma linha por conta do plano de contas, somada por ano. Clique na linha para ver o que a compõe, até quando vale cada item e os valores mês a mês. As regras valem para todos os planos; aqui você escolhe o que entra nesta versão."
       >
         <label className="mb-3 flex items-center gap-2 text-[12.5px]">
           <input type="checkbox" checked={p.incluir_evolucao} onChange={(e) => mudar((d) => void (d.incluir_evolucao = e.target.checked))} />
           Incluir as linhas de <b>evolução</b> (contratações e investimentos para crescer)
         </label>
-        <TabelaRegras regras={regras} premissas={p} meses={r.meses} onToggle={(rid, on) => mudar((d) => {
-          d.regras_desligadas = on ? d.regras_desligadas.filter((x) => x !== rid) : [...d.regras_desligadas, rid];
-        })} />
+        <TabelaLinhas
+          regras={regras}
+          premissas={p}
+          meses={r.meses}
+          onToggle={(rid, on) =>
+            mudar((d) => {
+              d.regras_desligadas = on ? d.regras_desligadas.filter((x) => x !== rid) : [...d.regras_desligadas, rid];
+            })
+          }
+        />
         <Link href="/planos/custos" className="mt-3 inline-block text-xs font-medium">
           Editar as regras de custo →
         </Link>
@@ -351,66 +416,6 @@ function Cartao({ titulo, valor, nota, destaque }: { titulo: string; valor: stri
   );
 }
 
-function TabelaRegras({
-  regras,
-  premissas,
-  meses,
-  onToggle,
-}: {
-  regras: Regra[];
-  premissas: Premissas;
-  meses: MesPlano[];
-  onToggle: (id: string, on: boolean) => void;
-}) {
-  const visiveis = regras.filter((r) => r.ativo && r.grupo !== "programa");
-  const anos = Math.ceil(meses.length / 12);
-  return (
-    <table className="w-full text-[12px]">
-      <thead>
-        <tr className="border-b border-border text-left text-[11px] text-text-muted">
-          <th className="py-2">Entra</th>
-          <th>Linha</th>
-          <th>Conta</th>
-          <th>Grupo</th>
-          <th>Origem</th>
-          {Array.from({ length: anos }, (_, a) => (
-            <th key={a} className="text-right">
-              Ano {a + 1}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {visiveis.map((r) => {
-          const desligada = premissas.regras_desligadas.includes(r.id);
-          const foraDoGrupo = r.grupo === "evolucao" && !premissas.incluir_evolucao;
-          return (
-            <tr key={r.id} className={`border-b border-border-soft ${desligada || foraDoGrupo ? "text-text-faint" : ""}`}>
-              <td className="py-1.5">
-                <input type="checkbox" checked={!desligada} disabled={foraDoGrupo} onChange={(e) => onToggle(r.id, e.target.checked)} />
-              </td>
-              <td>{r.nome}</td>
-              <td className="text-text-muted">{r.codigo}</td>
-              <td>{r.grupo === "estrutura" ? "estrutura" : "evolução"}</td>
-              <td>
-                <EtiquetaOrigem origem={r.origem} />
-              </td>
-              {Array.from({ length: anos }, (_, a) => {
-                const v = meses.slice(a * 12, a * 12 + 12).reduce((s, m) => s + (m.porRegra[r.id] ?? 0), 0);
-                return (
-                  <td key={a} className="text-right tabular-nums">
-                    {v ? brl(v) : "—"}
-                  </td>
-                );
-              })}
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
 type Coluna = { rotulo: string; meses: MesPlano[] };
 
 function TabelaResultado({ meses, visao, detalhar, regras }: { meses: MesPlano[]; visao: "ano" | "mes"; detalhar: boolean; regras: Regra[] }) {
@@ -429,6 +434,16 @@ function TabelaResultado({ meses, visao, detalhar, regras }: { meses: MesPlano[]
   const linhas: Linha[] = [
     { rotulo: "Fase", valor: (c) => c.meses[c.meses.length - 1].fase ?? "—" },
     { rotulo: "Vendas novas", valor: (c) => num(soma(c, (m) => m.vendasNovas)) },
+    { rotulo: "Carteira contratada (fim)", valor: (c) => num(ultimo(c, (m) => m.carteira)) },
+    { rotulo: "MRR contratado (fim)", valor: (c) => brl(ultimo(c, (m) => m.mrrContratado)) },
+    {
+      rotulo: "Crescimento planejado / efetivo (mês)",
+      valor: (c) => {
+        const u = c.meses[c.meses.length - 1];
+        return `${pct(u.crescimentoAlvo, 1)} / ${u.crescimentoEfetivo == null ? "—" : pct(u.crescimentoEfetivo, 1)}`;
+      },
+    },
+    { rotulo: "Pessoas em vendas (fim)", valor: (c) => num(ultimo(c, (m) => m.equipeVendas)) },
     { rotulo: "Clientes em teste (fim)", valor: (c) => num(ultimo(c, (m) => m.clientesTeste)) },
     { rotulo: "Clientes em implantação (fim)", valor: (c) => num(ultimo(c, (m) => m.clientesImplantacao)) },
     { rotulo: "Clientes pagando mensalidade (fim)", valor: (c) => num(ultimo(c, (m) => m.clientesAtivos)) },
@@ -455,6 +470,13 @@ function TabelaResultado({ meses, visao, detalhar, regras }: { meses: MesPlano[]
     { rotulo: "Caixa acumulado sem programas (fim)", valor: (c) => brl(ultimo(c, (m) => m.caixaSemProgramas)), forte: true },
     { rotulo: "(+) Aportes dos programas", valor: (c) => brl(soma(c, (m) => m.aportes)), separador: true },
     { rotulo: "Caixa acumulado com programas (fim)", valor: (c) => brl(ultimo(c, (m) => m.caixa)), forte: true },
+    {
+      rotulo: "Fator R (folha ÷ receita, 12 meses)",
+      valor: (c) => {
+        const v = c.meses[c.meses.length - 1].fatorR;
+        return v == null ? "—" : `${pct(v, 0)}${v < 0.28 ? " ⚠" : ""}`;
+      },
+    },
   );
 
   return (

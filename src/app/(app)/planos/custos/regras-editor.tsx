@@ -25,7 +25,7 @@ type Conta = { id: string; codigo: string; conta: string; descricao: string | nu
 const GRUPOS = [
   { value: "estrutura", label: "Estrutura (entra em todo plano)" },
   { value: "evolucao", label: "Evolução (entra quando o plano liga)" },
-  { value: "programa", label: "Programa (financiado por edital; fora do resultado)" },
+  { value: "programa", label: "Programa (custo real, pago com recurso de um programa)" },
 ] as const;
 
 /** Pontos de referência para mostrar quanto a linha custa em diferentes tamanhos de empresa. */
@@ -46,6 +46,9 @@ function exemplo(receita: number, ativos: number, novos: number, impl: number, h
     clientes_implantacao: impl,
     horas_consultoria: horas,
     notas_fiscais: ativos + impl,
+    receita_12m: receita * 12,
+    receita_media_ano_anterior: receita,
+    equipe_vendas: 2 + Math.ceil(Math.max(0, novos - 1) / 2.2),
   };
 }
 
@@ -65,7 +68,14 @@ function resumoRegra(r: RegraComDetalhes): string {
     case "unitario":
       return `${brl(p.valor ?? 0)} por unidade de ${base}`;
     case "capacidade":
-      return `1 pessoa a cada ${p.capacidade ?? 0} de ${base} × ${brl(p.custo_por_pessoa ?? 0)}${p.minimo ? ` (mínimo ${p.minimo})` : ""}`;
+      return `1 pessoa a cada ${p.capacidade ?? 0} de ${base} × ${brl(p.custo_por_pessoa ?? 0)}${p.franquia ? `, acima de ${p.franquia} já atendidos sem contratar` : ""}${p.custo_meia_pessoa ? `, até meia pessoa: ${brl(p.custo_meia_pessoa)}` : ""}${p.minimo ? ` (mínimo ${p.minimo})` : ""}`;
+    case "piso_percentual": {
+      const bf = DIRECIONADORES.find((d) => d.value === p.base_faixas)?.label.toLowerCase() ?? "";
+      const f = (p.faixas ?? []).map((x) => `até ${fmtBase(p.base_faixas, x.ate)}: ${brl(x.valor)}`).join(" · ");
+      return `Fixo por ${bf} (${f}); passa a crescer quando ${pct(p.percentual ?? 0, 1)} da ${base} ultrapassa o fixo`;
+    }
+    case "percentual_faixas":
+      return `Por ${base}: ${(p.faixas_pct ?? []).map((x) => `até ${fmtBase(p.base, x.ate)}: ${pct(x.pct, 1)}`).join(" · ")}`;
     case "cronograma":
       return `${(p.valores ?? []).length} mês(es) a partir de ${p.mes_inicio?.slice(0, 7) ?? "?"}${p.repetir_ultimo ? ", repete o último" : ""}`;
     case "fator_r":
@@ -172,7 +182,7 @@ function FragmentoRegra({
 }) {
   return (
     <>
-      <tr className={`border-b border-border-soft align-top ${regra.ativo ? "" : "text-text-faint"}`}>
+      <tr id={regra.id} className={`border-b border-border-soft align-top ${regra.ativo ? "" : "text-text-faint"}`}>
         <td className="py-2 pr-3">
           <div className="font-medium">{regra.nome}</div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
@@ -382,6 +392,68 @@ function FormRegra({ regra, contas, onFechar }: { regra?: RegraComDetalhes; cont
               Mínimo de pessoas
               <CampoNumero valor={p.minimo ?? 0} onChange={(v) => setP({ minimo: v })} largura="w-14" />
             </label>
+            <label className="flex items-center gap-2">
+              Já atendido sem contratar
+              <CampoNumero valor={p.franquia ?? 0} onChange={(v) => setP({ franquia: v })} largura="w-16" />
+            </label>
+            <label className="flex items-center gap-2">
+              Custo até meia pessoa (0 = pessoa inteira)
+              <CampoNumero valor={p.custo_meia_pessoa ?? 0} onChange={(v) => setP({ custo_meia_pessoa: v || undefined })} prefixo="R$" largura="w-24" />
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={p.equipe === "vendas"} onChange={(e) => setP({ equipe: e.target.checked ? "vendas" : undefined })} />
+              conta como equipe de vendas
+            </label>
+          </div>
+        )}
+
+        {f.comportamento === "piso_percentual" && (
+          <div className="flex flex-col gap-2">
+            <label className="flex items-center gap-2">
+              Degraus do fixo por
+              <select className="input !py-1.5 w-72" value={p.base_faixas ?? "receita_12m"} onChange={(e) => setP({ base_faixas: e.target.value as Direcionador })}>
+                {DIRECIONADORES.map((d) => (
+                  <option key={d.value} value={d.value}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <EditorEscala p={{ ...p, base: p.base_faixas }} setP={setP} />
+            <label className="flex items-center gap-2">
+              Alvo sobre a receita (só conta quando passa do fixo)
+              <CampoPct valor={p.percentual ?? 0} onChange={(v) => setP({ percentual: v })} />
+            </label>
+          </div>
+        )}
+
+        {f.comportamento === "percentual_faixas" && (
+          <div className="flex flex-col gap-1.5">
+            {(p.faixas_pct ?? []).map((x, i) => (
+              <div key={i} className="flex items-center gap-2">
+                até
+                <CampoNumero
+                  valor={x.ate}
+                  onChange={(v) => setP({ faixas_pct: (p.faixas_pct ?? []).map((y, j) => (j === i ? { ...y, ate: v } : y)) })}
+                  prefixo="R$"
+                  largura="w-32"
+                />
+                aplica
+                <CampoPct
+                  valor={x.pct}
+                  onChange={(v) => setP({ faixas_pct: (p.faixas_pct ?? []).map((y, j) => (j === i ? { ...y, pct: v } : y)) })}
+                />
+                <button className="text-xs text-danger" onClick={() => setP({ faixas_pct: (p.faixas_pct ?? []).filter((_, j) => j !== i) })}>
+                  remover
+                </button>
+              </div>
+            ))}
+            <button
+              className="self-start text-xs font-medium text-primary-deep"
+              onClick={() => setP({ faixas_pct: [...(p.faixas_pct ?? []), { ate: 0, pct: 0 }] })}
+            >
+              + faixa
+            </button>
           </div>
         )}
 
@@ -532,6 +604,10 @@ function padraoParametros(c: Comportamento, base?: Direcionador): ParametrosRegr
       return { mes_inicio: undefined, valores: [] };
     case "fator_r":
       return { alvo: 0.28, piso: 0, teto: null };
+    case "piso_percentual":
+      return { base: "receita", percentual: 0.08, base_faixas: "receita_12m", faixas: [{ ate: 200000, valor: 5000 }] };
+    case "percentual_faixas":
+      return { base: base ?? "receita", faixas_pct: [{ ate: 50000, pct: 0 }] };
   }
 }
 

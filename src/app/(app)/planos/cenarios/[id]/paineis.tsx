@@ -1,6 +1,6 @@
 "use client";
 
-import { rotuloMes, type ConversaoMutuo, type Indicadores, type Premissas, type ProgramaCenario, type ResultadoPlano, type Rodada, type TipoPrograma } from "@/lib/plano-mestre";
+import { rotuloMes, type ConversaoMutuo, type IndicadorAno, type Indicadores, type Premissas, type ProgramaCenario, type ResultadoPlano, type Rodada, type TipoPrograma } from "@/lib/plano-mestre";
 import { CampoMes, CampoNumero, CampoPct } from "../../campos";
 import { brl, num, pct } from "../../formato";
 
@@ -257,7 +257,7 @@ export function PainelProgramas({
   );
 }
 
-export function PainelIndicadores({ ind }: { ind: Indicadores }) {
+export function PainelIndicadores({ ind, anos }: { ind: Indicadores; anos?: IndicadorAno[] }) {
   const itens: { rotulo: string; valor: string; nota?: string }[] = [
     { rotulo: "Necessidade de caixa (sem programas)", valor: ind.necessidadeCaixa > 0 ? brl(ind.necessidadeCaixa) : "não há" },
     { rotulo: "Resultado positivo a partir de", valor: ind.breakEven ? rotuloMes(ind.breakEven) : "não chega" },
@@ -271,20 +271,81 @@ export function PainelIndicadores({ ind }: { ind: Indicadores }) {
     { rotulo: "LTV", valor: ind.ltv != null ? brl(ind.ltv) : "—", nota: `vida média ${ind.vidaMediaMeses ? num(ind.vidaMediaMeses) : "—"} meses` },
     { rotulo: "LTV / CAC", valor: ind.ltvCac != null ? `${num(ind.ltvCac)}×` : "—" },
     {
+      rotulo: "CAC payback",
+      valor: ind.cacPaybackMeses != null ? `${num(ind.cacPaybackMeses)} meses` : "—",
+      nota: "meses de mensalidade com margem bruta para pagar o CAC",
+    },
+    {
+      rotulo: "Burn multiple (último ano)",
+      valor: ind.burnMultiple == null ? "não queima caixa" : Number.isFinite(ind.burnMultiple) ? `${num(ind.burnMultiple)}×` : "sem ARR novo",
+      nota: "caixa queimado ÷ ARR novo; 1–2× é saudável",
+    },
+    {
+      rotulo: "Crescimento do MRR contratado",
+      valor: ind.crescimentoMedioMes != null ? `${pct(ind.crescimentoMedioMes, 1)} ao mês` : "—",
+      nota: "média do último ano",
+    },
+    {
       rotulo: "Consultoria no último mês",
       valor: `${num(ind.horasConsultoriaFim)} h`,
       nota: `≈ ${num(ind.consultorasNecessarias)} pessoa(s) em tempo integral (160 h)`,
     },
   ];
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      {itens.map((i) => (
-        <div key={i.rotulo} className="rounded-lg border border-border-soft p-3">
-          <div className="text-[11px] text-text-muted">{i.rotulo}</div>
-          <div className="mt-1 font-heading text-[16px] font-semibold">{i.valor}</div>
-          {i.nota && <div className="text-[11px] text-text-faint">{i.nota}</div>}
+    <div>
+      {ind.mesesAbaixoFatorR > 0 && (
+        <div className="mb-3 rounded-lg border border-cream-deep bg-cream p-3 text-[12.5px]">
+          <b>Fator R:</b> a folha fica abaixo de 28% da receita em {ind.mesesAbaixoFatorR} mês(es), a partir de{" "}
+          {ind.primeiroMesAbaixoFatorR ? rotuloMes(ind.primeiroMesAbaixoFatorR) : "—"}. No Simples, isso leva o serviço para o Anexo V
+          (alíquota maior). Opções: subir o pró-labore, registrar a equipe de consultoria como folha, ou calcular o imposto pelo Simples
+          para ver o custo.
         </div>
-      ))}
+      )}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {itens.map((i) => (
+          <div key={i.rotulo} className="rounded-lg border border-border-soft p-3">
+            <div className="text-[11px] text-text-muted">{i.rotulo}</div>
+            <div className="mt-1 font-heading text-[16px] font-semibold">{i.valor}</div>
+            {i.nota && <div className="text-[11px] text-text-faint">{i.nota}</div>}
+          </div>
+        ))}
+      </div>
+      {anos && anos.length > 0 && (
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="border-b border-border text-[11px] text-text-muted">
+                <th className="py-2 text-left">Ano</th>
+                <th className="text-right">Receita</th>
+                <th className="text-right">Resultado</th>
+                <th className="text-right">Caixa no fim</th>
+                <th className="text-right">MRR no fim</th>
+                <th className="text-right">Clientes pagando</th>
+                <th className="text-right">Vendas</th>
+                <th className="text-right">Crescimento/mês</th>
+                <th className="text-right">Burn multiple</th>
+              </tr>
+            </thead>
+            <tbody>
+              {anos.map((a) => (
+                <tr key={a.ano} className="border-b border-border-soft">
+                  <td className="py-1.5">{a.ano}</td>
+                  <td className="text-right tabular-nums">{brl(a.receita)}</td>
+                  <td className="text-right tabular-nums">{brl(a.resultado)}</td>
+                  <td className="text-right tabular-nums">{brl(a.caixaFim)}</td>
+                  <td className="text-right tabular-nums">{brl(a.mrrFim)}</td>
+                  <td className="text-right tabular-nums">{num(a.clientesFim)}</td>
+                  <td className="text-right tabular-nums">{num(a.vendas)}</td>
+                  <td className="text-right tabular-nums">{a.crescimentoMedioMes != null ? pct(a.crescimentoMedioMes, 1) : "—"}</td>
+                  <td className="text-right tabular-nums">
+                    {a.burnMultiple == null ? "não queima" : Number.isFinite(a.burnMultiple) ? `${num(a.burnMultiple)}×` : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
