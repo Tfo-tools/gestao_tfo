@@ -49,8 +49,7 @@ export async function salvarPremissas(id: string, premissas: Premissas, nome?: s
   if (nome && nome.trim()) patch.nome = nome.trim();
   const { error } = await supabase.from("pm_planos").update(patch).eq("id", id);
   if (error) return { error: "Não foi possível salvar o plano." };
-  revalidatePath(`/planos/cenarios/${id}`);
-  revalidatePath("/planos/cenarios");
+  revalidatePath("/planos", "layout");
   return { error: null, ok: true };
 }
 
@@ -84,6 +83,7 @@ export type RegraEntrada = {
   origem: "atual" | "premissa" | "lacuna";
   como_cobram: string | null;
   observacoes: string | null;
+  justificativa: string | null;
   e_folha: boolean;
   ativo: boolean;
   ordem: number;
@@ -98,12 +98,12 @@ export async function salvarRegra(regra: RegraEntrada): Promise<AcaoEstado & { i
   if (regra.id) {
     const { error } = await supabase.from("pm_regras").update(dados).eq("id", regra.id);
     if (error) return { error: "Não foi possível salvar a regra." };
-    revalidatePath("/planos/custos");
+    revalidatePath("/planos", "layout");
     return { error: null, ok: true, id: regra.id };
   }
   const { data, error } = await supabase.from("pm_regras").insert(dados).select("id").single();
   if (error || !data) return { error: "Não foi possível criar a regra." };
-  revalidatePath("/planos/custos");
+  revalidatePath("/planos", "layout");
   return { error: null, ok: true, id: data.id };
 }
 

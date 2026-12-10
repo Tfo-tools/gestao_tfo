@@ -4,58 +4,27 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   COMPORTAMENTOS,
-  custoDaRegra,
   DIRECIONADORES,
-  LINHAS_DRE,
-  linhaDreDoCodigo,
   type Comportamento,
   type Direcionador,
-  type Direcionadores,
   type Faixa,
   type ParametrosRegra,
+  type PessoaRegra,
 } from "@/lib/plano-mestre";
 import type { RegraComDetalhes } from "@/lib/plano-mestre-dados";
 import { sugestaoDaConta } from "@/lib/plano-contas-comportamento";
 import { excluirRegra, salvarRegra, type RegraEntrada } from "../actions";
-import { CampoNumero, CampoPct, EtiquetaOrigem } from "../campos";
+import { CampoNumero, CampoPct } from "../campos";
 import { brl, pct } from "../formato";
 
-type Conta = { id: string; codigo: string; conta: string; descricao: string | null; tipo: string };
+export type Conta = { id: string; codigo: string; conta: string; descricao: string | null; tipo: string };
 
 const GRUPOS = [
   { value: "estrutura", label: "Estrutura (entra em todo plano)" },
   { value: "evolucao", label: "Evolução (entra quando o plano liga)" },
-  { value: "programa", label: "Programa (custo real, pago com recurso de um programa)" },
 ] as const;
 
-/** Pontos de referência para mostrar quanto a linha custa em diferentes tamanhos de empresa. */
-const CENARIOS_EXEMPLO: { rotulo: string; d: Direcionadores }[] = [
-  { rotulo: "Hoje (testes)", d: exemplo(0, 3, 0, 3, 96) },
-  { rotulo: "10 clientes · R$ 30 mil/mês", d: exemplo(30000, 10, 1, 2, 160) },
-  { rotulo: "50 clientes · R$ 120 mil/mês", d: exemplo(120000, 50, 4, 8, 500) },
-  { rotulo: "150 clientes · R$ 320 mil/mês", d: exemplo(320000, 150, 8, 16, 1000) },
-];
-
-function exemplo(receita: number, ativos: number, novos: number, impl: number, horas: number): Direcionadores {
-  return {
-    receita,
-    receita_consultoria: receita * 0.4,
-    receita_mensalidade: receita * 0.6,
-    clientes_ativos: ativos,
-    clientes_novos: novos,
-    clientes_implantacao: impl,
-    horas_consultoria: horas,
-    notas_fiscais: ativos + impl,
-    receita_12m: receita * 12,
-    receita_media_ano_anterior: receita,
-    equipe_vendas: 2 + Math.ceil(Math.max(0, novos - 1) / 2.2),
-    vendas_consultoria: Math.min(novos, 1),
-    vendas_diretas: Math.max(0, novos - 1),
-    receita_produto: receita * 0.6,
-  };
-}
-
-function resumoRegra(r: RegraComDetalhes): string {
+export function resumoRegra(r: RegraComDetalhes): string {
   const p = r.parametros;
   const base = DIRECIONADORES.find((d) => d.value === p.base)?.label.toLowerCase() ?? "";
   switch (r.comportamento) {
@@ -81,6 +50,17 @@ function resumoRegra(r: RegraComDetalhes): string {
       return `Por ${base}: ${(p.faixas_pct ?? []).map((x) => `até ${fmtBase(p.base, x.ate)}: ${pct(x.pct, 1)}`).join(" · ")}`;
     case "cronograma":
       return `${(p.valores ?? []).length} mês(es) a partir de ${p.mes_inicio?.slice(0, 7) ?? "?"}${p.repetir_ultimo ? ", repete o último" : ""}`;
+    case "pessoas":
+      return (p.pessoas ?? [])
+        .map((pe) => `${pe.nome}: ${(pe.valores ?? []).map((v) => `${brl(v.valor)} de ${v.a_partir}`).join(", ")}`)
+        .join(" · ");
+    case "anual_provisionado":
+      return `Provisão anual ÷ 12: ${Object.entries(p.anuais ?? {})
+        .sort()
+        .map(([a, v]) => `${a}: ${brl(v)}`)
+        .join(" · ")}${p.repetir_ultimo ? " (repete o último ano)" : ""}`;
+    case "manual":
+      return `${Object.values(p.mensal ?? {}).filter((v) => v).length} mês(es) lançados à mão`;
     case "fator_r":
       return `Mínimo para folha = ${pct(p.alvo ?? 0.28)} da receita (12 meses)${p.piso ? `, piso ${brl(p.piso)}` : ""}${p.teto ? `, teto ${brl(p.teto)}` : ""}`;
   }
@@ -92,164 +72,39 @@ function fmtBase(base: Direcionador | undefined, v: number): string {
   return `${v.toLocaleString("pt-BR")}${un === "h" ? " h" : ""}`;
 }
 
-export function RegrasEditor({ regras, contas }: { regras: RegraComDetalhes[]; contas: Conta[] }) {
-  const [editando, setEditando] = useState<string | null>(null);
-  const [filtro, setFiltro] = useState<"todas" | "estrutura" | "evolucao" | "programa">("todas");
-  const regrasFiltradas = regras.filter((r) => filtro === "todas" || r.grupo === filtro);
-  const contasSemRegra = contas.filter((c) => !regras.some((r) => r.codigo === c.codigo));
-
-  return (
-    <div>
-      <div className="mb-4 flex items-center gap-2 text-xs">
-        {(["todas", "estrutura", "evolucao", "programa"] as const).map((f) => (
-          <button
-            key={f}
-            onClick={() => setFiltro(f)}
-            className={`rounded-md px-3 py-1.5 ${filtro === f ? "bg-wine-deep text-white" : "border border-border bg-surface"}`}
-          >
-            {f === "todas" ? "Todas" : f === "evolucao" ? "Evolução" : f === "estrutura" ? "Estrutura" : "Programa"}
-          </button>
-        ))}
-        <button onClick={() => setEditando("nova")} className="ml-auto rounded-lg bg-wine-deep px-4 py-2 text-sm font-medium text-white">
-          + Nova linha de custo
-        </button>
-      </div>
-
-      {editando === "nova" && <FormRegra contas={contas} onFechar={() => setEditando(null)} />}
-
-      {LINHAS_DRE.map((linha) => {
-        const lista = regrasFiltradas.filter((r) => linhaDreDoCodigo(r.codigo) === linha.value);
-        if (lista.length === 0) return null;
-        return (
-          <section key={linha.value} className="mb-5 rounded-xl border border-border bg-surface p-5">
-            <h2 className="mb-3 font-heading text-[15px] font-semibold">{linha.label}</h2>
-            <table className="w-full text-[12px]">
-              <thead>
-                <tr className="border-b border-border text-left text-[11px] text-text-muted">
-                  <th className="py-2">Linha</th>
-                  <th>Como cresce</th>
-                  {CENARIOS_EXEMPLO.map((c) => (
-                    <th key={c.rotulo} className="text-right">
-                      {c.rotulo}
-                    </th>
-                  ))}
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {lista.map((r) => (
-                  <FragmentoRegra key={r.id} regra={r} contas={contas} aberta={editando === r.id} onAbrir={() => setEditando(editando === r.id ? null : r.id)} />
-                ))}
-              </tbody>
-            </table>
-          </section>
-        );
-      })}
-
-      <section className="rounded-xl border border-border bg-surface p-5">
-        <h2 className="font-heading text-[15px] font-semibold">Contas sem regra</h2>
-        <p className="mt-1 mb-3 text-[12px] text-text-muted">
-          Contas do plano de contas que ainda não têm linha de custo, com a leitura de como cada uma costuma se comportar em relação ao
-          faturamento. Crie a linha quando ela passar a existir.
-        </p>
-        <table className="w-full text-[12px]">
-          <tbody>
-            {contasSemRegra.map((c) => {
-              const s = sugestaoDaConta(c.codigo);
-              return (
-                <tr key={c.id} className="border-b border-border-soft">
-                  <td className="py-1.5 pr-3 text-text-muted">{c.codigo}</td>
-                  <td className="pr-3">{c.conta}</td>
-                  <td className="pr-3">{s ? COMPORTAMENTOS.find((x) => x.value === s.comportamento)?.label : "—"}</td>
-                  <td className="text-text-muted">{s?.leitura ?? c.descricao}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </section>
-    </div>
-  );
-}
-
-function FragmentoRegra({
-  regra,
-  contas,
-  aberta,
-  onAbrir,
-}: {
-  regra: RegraComDetalhes;
-  contas: Conta[];
-  aberta: boolean;
-  onAbrir: () => void;
-}) {
-  return (
-    <>
-      <tr id={regra.id} className={`border-b border-border-soft align-top ${regra.ativo ? "" : "text-text-faint"}`}>
-        <td className="py-2 pr-3">
-          <div className="font-medium">{regra.nome}</div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
-            <span>{regra.codigo}</span>
-            <EtiquetaOrigem origem={regra.origem} />
-            {regra.grupo !== "estrutura" && (
-              <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-semibold uppercase text-primary-deep">
-                {regra.grupo === "evolucao" ? "evolução" : "programa"}
-              </span>
-            )}
-            {regra.e_folha && <span className="text-[10px] uppercase">folha</span>}
-            {!regra.ativo && <span className="text-[10px] uppercase">desativada</span>}
-            {(regra.data_inicio || regra.data_fim) && (
-              <span>
-                {regra.data_inicio ? `de ${regra.data_inicio.slice(0, 7)}` : ""} {regra.data_fim ? `até ${regra.data_fim.slice(0, 7)}` : ""}
-              </span>
-            )}
-          </div>
-        </td>
-        <td className="max-w-[340px] pr-3 text-text-muted">{resumoRegra(regra)}</td>
-        {CENARIOS_EXEMPLO.map((c) => (
-          <td key={c.rotulo} className="whitespace-nowrap text-right tabular-nums">
-            {regra.comportamento === "cronograma" || regra.comportamento === "fator_r"
-              ? "—"
-              : brl(custoDaRegra({ ...regra, data_inicio: null, data_fim: null }, "2027-01", c.d))}
-          </td>
-        ))}
-        <td className="pl-3 text-right">
-          <button onClick={onAbrir} className="text-xs font-medium text-primary-deep">
-            {aberta ? "fechar" : "editar"}
-          </button>
-        </td>
-      </tr>
-      {aberta && (
-        <tr>
-          <td colSpan={3 + CENARIOS_EXEMPLO.length} className="pb-4">
-            <FormRegra regra={regra} contas={contas} onFechar={onAbrir} />
-          </td>
-        </tr>
-      )}
-    </>
-  );
-}
-
-function regraVazia(): RegraEntrada {
+function regraVazia(conta?: string | null, comportamento: Comportamento = "fixo"): RegraEntrada {
   return {
-    plano_contas_id: null,
+    plano_contas_id: conta ?? null,
     nome: "",
     grupo: "estrutura",
-    comportamento: "fixo",
-    parametros: { valor: 0 },
+    comportamento,
+    parametros: padraoParametros(comportamento),
     data_inicio: null,
     data_fim: null,
     reajuste_anual_pct: 0,
     origem: "atual",
     como_cobram: null,
     observacoes: null,
+    justificativa: null,
     e_folha: false,
     ativo: true,
     ordem: 500,
   };
 }
 
-function FormRegra({ regra, contas, onFechar }: { regra?: RegraComDetalhes; contas: Conta[]; onFechar: () => void }) {
+export function FormRegra({
+  regra,
+  contas,
+  onFechar,
+  contaInicial,
+  comportamentoInicial,
+}: {
+  regra?: RegraComDetalhes;
+  contas: Conta[];
+  onFechar: () => void;
+  contaInicial?: string | null;
+  comportamentoInicial?: Comportamento;
+}) {
   const router = useRouter();
   const [f, setF] = useState<RegraEntrada>(() =>
     regra
@@ -266,11 +121,12 @@ function FormRegra({ regra, contas, onFechar }: { regra?: RegraComDetalhes; cont
           origem: regra.origem,
           como_cobram: regra.como_cobram,
           observacoes: regra.observacoes,
+          justificativa: regra.justificativa ?? null,
           e_folha: regra.e_folha,
           ativo: regra.ativo,
           ordem: regra.ordem,
         }
-      : regraVazia(),
+      : regraVazia(contaInicial, comportamentoInicial),
   );
   const [erro, setErro] = useState<string | null>(null);
   const [pendente, iniciar] = useTransition();
@@ -279,7 +135,13 @@ function FormRegra({ regra, contas, onFechar }: { regra?: RegraComDetalhes; cont
   const conta = contas.find((c) => c.id === f.plano_contas_id);
   const sugestao = conta ? sugestaoDaConta(conta.codigo) : null;
 
+  const lancadaAMao = f.comportamento === "manual" || f.comportamento === "anual_provisionado" || f.comportamento === "percentual";
+
   function salvar() {
+    if (lancadaAMao && !f.justificativa?.trim()) {
+      setErro("Escreva a justificativa do valor.");
+      return;
+    }
     iniciar(async () => {
       const res = await salvarRegra(f);
       if (res.error) setErro(res.error);
@@ -495,6 +357,14 @@ function FormRegra({ regra, contas, onFechar }: { regra?: RegraComDetalhes; cont
           </div>
         )}
 
+        {f.comportamento === "pessoas" && <EditorPessoas pessoas={p.pessoas ?? []} onChange={(pessoas) => setP({ pessoas })} />}
+
+        {f.comportamento === "anual_provisionado" && (
+          <EditorAnual anuais={p.anuais ?? {}} repetir={!!p.repetir_ultimo} onChange={(anuais, repetir) => setP({ anuais, repetir_ultimo: repetir })} />
+        )}
+
+        {f.comportamento === "manual" && <EditorMensal mensal={p.mensal ?? {}} onChange={(mensal) => setP({ mensal })} />}
+
         {f.comportamento === "fator_r" && (
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             <label className="flex items-center gap-2">
@@ -557,6 +427,19 @@ function FormRegra({ regra, contas, onFechar }: { regra?: RegraComDetalhes; cont
         </label>
       </div>
 
+      <label className="mt-3 flex flex-col gap-1">
+        <span className="text-[11px] text-text-muted">
+          Justificativa do valor{lancadaAMao ? " (obrigatória)" : ""}
+        </span>
+        <textarea
+          className="input"
+          rows={2}
+          value={f.justificativa ?? ""}
+          onChange={(e) => setF({ ...f, justificativa: e.target.value || null })}
+          placeholder="De onde vem o número: orçamento recebido, evento confirmado, média do ano passado…"
+        />
+      </label>
+
       <div className="mt-3 flex items-center gap-5">
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={f.e_folha} onChange={(e) => setF({ ...f, e_folha: e.target.checked })} />
@@ -611,7 +494,156 @@ function padraoParametros(c: Comportamento, base?: Direcionador): ParametrosRegr
       return { base: "receita", percentual: 0.08, base_faixas: "receita_12m", faixas: [{ ate: 200000, valor: 5000 }] };
     case "percentual_faixas":
       return { base: base ?? "receita", faixas_pct: [{ ate: 50000, pct: 0 }] };
+    case "pessoas":
+      return { pessoas: [{ nome: "", valores: [{ a_partir: "2027-01", valor: 0 }] }] };
+    case "anual_provisionado":
+      return { anuais: { "2027": 0 }, repetir_ultimo: true };
+    case "manual":
+      return { mensal: {} };
   }
+}
+
+function EditorPessoas({ pessoas, onChange }: { pessoas: PessoaRegra[]; onChange: (p: PessoaRegra[]) => void }) {
+  const set = (i: number, patch: Partial<PessoaRegra>) => onChange(pessoas.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  return (
+    <div className="flex flex-col gap-3">
+      {pessoas.map((pe, i) => (
+        <div key={i} className="rounded-md border border-border-soft p-2">
+          <div className="flex items-center gap-2">
+            <input className="input !py-1.5 w-40" placeholder="Nome" value={pe.nome} onChange={(e) => set(i, { nome: e.target.value })} />
+            <span className="text-[11px] text-text-muted">até</span>
+            <input
+              type="month"
+              className="input !py-1.5 w-[150px]"
+              value={pe.ate?.slice(0, 7) ?? ""}
+              onChange={(e) => set(i, { ate: e.target.value || null })}
+            />
+            <button className="ml-auto text-xs text-danger" onClick={() => onChange(pessoas.filter((_, j) => j !== i))}>
+              remover pessoa
+            </button>
+          </div>
+          <div className="mt-2 flex flex-col gap-1.5">
+            {pe.valores.map((v, k) => (
+              <div key={k} className="flex items-center gap-2">
+                a partir de
+                <input
+                  type="month"
+                  className="input !py-1.5 w-[150px]"
+                  value={v.a_partir}
+                  onChange={(e) => set(i, { valores: pe.valores.map((y, j) => (j === k ? { ...y, a_partir: e.target.value } : y)) })}
+                />
+                <CampoNumero
+                  valor={v.valor}
+                  onChange={(n) => set(i, { valores: pe.valores.map((y, j) => (j === k ? { ...y, valor: n } : y)) })}
+                  prefixo="R$"
+                  largura="w-28"
+                />
+                <span className="text-[11px] text-text-muted">por mês</span>
+                <button className="text-xs text-danger" onClick={() => set(i, { valores: pe.valores.filter((_, j) => j !== k) })}>
+                  remover
+                </button>
+              </div>
+            ))}
+            <button
+              className="self-start text-xs font-medium text-primary-deep"
+              onClick={() => set(i, { valores: [...pe.valores, { a_partir: pe.valores[pe.valores.length - 1]?.a_partir ?? "2027-01", valor: 0 }] })}
+            >
+              + mudança de valor
+            </button>
+          </div>
+        </div>
+      ))}
+      <button
+        className="self-start text-xs font-medium text-primary-deep"
+        onClick={() => onChange([...pessoas, { nome: "", valores: [{ a_partir: "2027-01", valor: 0 }] }])}
+      >
+        + pessoa
+      </button>
+    </div>
+  );
+}
+
+function EditorAnual({
+  anuais,
+  repetir,
+  onChange,
+}: {
+  anuais: Record<string, number>;
+  repetir: boolean;
+  onChange: (a: Record<string, number>, repetir: boolean) => void;
+}) {
+  const anos = Object.keys(anuais).sort();
+  return (
+    <div className="flex flex-col gap-1.5">
+      {anos.map((a) => (
+        <div key={a} className="flex items-center gap-2">
+          <span className="w-12">{a}</span>
+          <CampoNumero valor={anuais[a]} onChange={(v) => onChange({ ...anuais, [a]: v }, repetir)} prefixo="R$" largura="w-32" />
+          <span className="text-[11px] text-text-muted">no ano = {brl((anuais[a] ?? 0) / 12)} por mês</span>
+          <button
+            className="text-xs text-danger"
+            onClick={() => {
+              const n = { ...anuais };
+              delete n[a];
+              onChange(n, repetir);
+            }}
+          >
+            remover
+          </button>
+        </div>
+      ))}
+      <button
+        className="self-start text-xs font-medium text-primary-deep"
+        onClick={() => {
+          const prox = anos.length ? String(Number(anos[anos.length - 1]) + 1) : "2027";
+          onChange({ ...anuais, [prox]: anos.length ? anuais[anos[anos.length - 1]] : 0 }, repetir);
+        }}
+      >
+        + ano
+      </button>
+      <label className="mt-1 flex items-center gap-2">
+        <input type="checkbox" checked={repetir} onChange={(e) => onChange(anuais, e.target.checked)} />
+        Nos anos seguintes, repetir o último valor
+      </label>
+    </div>
+  );
+}
+
+function EditorMensal({ mensal, onChange }: { mensal: Record<string, number>; onChange: (m: Record<string, number>) => void }) {
+  const [novo, setNovo] = useState("");
+  const meses = Object.keys(mensal).sort();
+  return (
+    <div className="flex flex-col gap-1.5">
+      {meses.map((m) => (
+        <div key={m} className="flex items-center gap-2">
+          <span className="w-20">{m}</span>
+          <CampoNumero valor={mensal[m]} onChange={(v) => onChange({ ...mensal, [m]: v })} prefixo="R$" largura="w-28" />
+          <button
+            className="text-xs text-danger"
+            onClick={() => {
+              const n = { ...mensal };
+              delete n[m];
+              onChange(n);
+            }}
+          >
+            remover
+          </button>
+        </div>
+      ))}
+      <div className="flex items-center gap-2">
+        <input type="month" className="input !py-1.5 w-[150px]" value={novo} onChange={(e) => setNovo(e.target.value)} />
+        <button
+          className="text-xs font-medium text-primary-deep"
+          onClick={() => {
+            if (novo && mensal[novo] == null) onChange({ ...mensal, [novo]: 0 });
+            setNovo("");
+          }}
+        >
+          + mês
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function EditorEscala({ p, setP }: { p: ParametrosRegra; setP: (patch: Partial<ParametrosRegra>) => void }) {

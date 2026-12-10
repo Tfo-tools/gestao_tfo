@@ -2,16 +2,14 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { NovoPlanoForm } from "./novo-cenario-form";
 import { aplicarProduto, normalizarPremissas, simularPlano } from "@/lib/plano-mestre";
-import { carregarProduto, carregarRegras, carregarTributos } from "@/lib/plano-mestre-dados";
+import { carregarContextoPlano } from "@/lib/plano-mestre-dados";
 import { brl, rotuloMesIso } from "../formato";
 
 export default async function CenariosPage() {
   const supabase = await createClient();
-  const [{ data: planos }, regras, produto, tributos] = await Promise.all([
+  const [{ data: planos }, { regras, produto, tributos, programasAprovados }] = await Promise.all([
     supabase.from("pm_planos").select("id, nome, descricao, is_base, premissas, updated_at").order("created_at"),
-    carregarRegras(supabase),
-    carregarProduto(supabase),
-    carregarTributos(supabase),
+    carregarContextoPlano(supabase),
   ]);
 
   return (
@@ -20,19 +18,22 @@ export default async function CenariosPage() {
         <div>
           <h1 className="font-heading text-[22px] font-semibold">Cenários</h1>
           <p className="mt-1 max-w-[680px] text-[13px] text-text-muted">
-            Cada cenário é uma versão do plano da empresa: testes, vendas por fase, custos e programas (fomento, aceleradora,
-            investimento). O produto e as regras de custo são os mesmos para todos.
+            Cada cenário é uma versão do plano da empresa. O cenário mostra o resultado; as vendas e os custos de cada cenário
+            são planejados nas telas Vendas e Custos. O produto e as regras de custo são os mesmos para todos.
           </p>
         </div>
         <div className="flex gap-2">
           <Link href="/planos/produto" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
             Produto
           </Link>
+          <Link href="/planos/vendas" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
+            Vendas
+          </Link>
           <Link href="/planos/custos" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
             Custos
           </Link>
-          <Link href="/planos/comparar" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
-            Comparar
+          <Link href="/planos/indicadores" className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium">
+            Indicadores
           </Link>
         </div>
       </div>
@@ -43,7 +44,7 @@ export default async function CenariosPage() {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {(planos ?? []).map((p) => {
-          const r = simularPlano(aplicarProduto(normalizarPremissas(p.premissas), produto?.config), regras, tributos);
+          const r = simularPlano(aplicarProduto(normalizarPremissas(p.premissas), produto?.config), regras, tributos, programasAprovados);
           return (
             <Link
               key={p.id}

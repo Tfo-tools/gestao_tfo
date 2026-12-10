@@ -1,5 +1,6 @@
 import type { createClient } from "@/lib/supabase/server";
-import type { Regra } from "@/lib/plano-mestre";
+import type { ProgramaExecucao, Regra } from "@/lib/plano-mestre";
+import { carregarOrcamentoTempo } from "@/lib/orcamento-tempo";
 
 type Supa = Awaited<ReturnType<typeof createClient>>;
 
@@ -14,7 +15,7 @@ export async function carregarRegras(supabase: Supa): Promise<RegraComDetalhes[]
   const { data } = await supabase
     .from("pm_regras")
     .select(
-      "id, nome, grupo, comportamento, parametros, data_inicio, data_fim, reajuste_anual_pct, origem, como_cobram, observacoes, e_folha, ativo, ordem, plano_contas_id, plano_contas(codigo, conta)",
+      "id, nome, grupo, comportamento, parametros, data_inicio, data_fim, reajuste_anual_pct, origem, como_cobram, observacoes, justificativa, e_folha, ativo, ordem, plano_contas_id, plano_contas(codigo, conta)",
     )
     .order("ordem");
 
@@ -32,6 +33,7 @@ export async function carregarRegras(supabase: Supa): Promise<RegraComDetalhes[]
       origem: r.origem,
       como_cobram: r.como_cobram,
       observacoes: r.observacoes,
+      justificativa: r.justificativa ?? null,
       e_folha: r.e_folha,
       ativo: r.ativo,
       ordem: r.ordem,
@@ -74,4 +76,46 @@ export async function carregarTributos(supabase: Supa) {
   const { parametrosTributariosDe } = await import("@/lib/impostos");
   const { data } = await supabase.from("parametros_tributarios").select("*").limit(1).maybeSingle();
   return parametrosTributariosDe(data as Record<string, unknown> | null);
+}
+
+/** Programas aprovados (com início de vigência): custo e aporte mês a mês, lidos da prestação de
+ * contas — previsto, negociado ou realizado, o que valer em cada mês. Bolsa paga direto à pessoa
+ * não entra (não passa pelo caixa). */
+export async function carregarProgramasAprovados(supabase: Supa): Promise<ProgramaExecucao[]> {
+  const { data: programas } = await supabase
+    .from("programas_investimento")
+    .select("id, nome, status, data_inicio_vigencia")
+    .neq("status", "em_negociacao")
+    .not("data_inicio_vigencia", "is", null);
+  const out: ProgramaExecucao[] = [];
+  for (const prog of programas ?? []) {
+    const orc = await carregarOrcamentoTempo(supabase, prog.id);
+    const custos: Record<string, number> = {};
+    const aportes: Record<string, number> = {};
+    for (const l of orc.linhas) {
+      l.meses.forEach((c, i) => {
+        const mes = orc.meses[i];
+        if (!c.val) return;
+        custos[mes] = (custos[mes] ?? 0) + c.val;
+        if (!l.contrapartida) aportes[mes] = (aportes[mes] ?? 0) + c.val;
+      });
+    }
+    out.push({ id: prog.id, nome: nomeCurto(prog.nome), custos, aportes });
+  }
+  return out;
+}
+
+function nomeCurto(nome: string): string {
+  return /centelha/i.test(nome) ? "Centelha" : nome;
+}
+
+/** Tudo o que a simulação precisa além das premissas do cenário. */
+export async function carregarContextoPlano(supabase: Supa) {
+  const [regras, produto, tributos, programasAprovados] = await Promise.all([
+    carregarRegras(supabase),
+    carregarProduto(supabase),
+    carregarTributos(supabase),
+    carregarProgramasAprovados(supabase),
+  ]);
+  return { regras, produto, tributos, programasAprovados };
 }

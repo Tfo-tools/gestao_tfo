@@ -264,7 +264,7 @@ export function PainelIndicadores({ ind, anos }: { ind: Indicadores; anos?: Indi
     { rotulo: "MRR no fim", valor: brl(ind.mrrFim), nota: `ARR ${brl(ind.arrFim)}` },
     { rotulo: "Clientes pagando no fim", valor: num(ind.clientesFim) },
     { rotulo: "Mensalidade média no fim", valor: ind.ticketMensalidade != null ? brl(ind.ticketMensalidade) : "—" },
-    { rotulo: "Margem bruta", valor: ind.margemBrutaPct != null ? pct(ind.margemBrutaPct) : "—", nota: "receita − impostos − CSP" },
+    { rotulo: "Margem bruta", valor: ind.margemBrutaPct != null ? pct(ind.margemBrutaPct) : "—", nota: "(receita líquida − CSP) ÷ receita líquida" },
     { rotulo: "Margem do resultado", valor: ind.margemResultadoPct != null ? pct(ind.margemResultadoPct) : "—" },
     { rotulo: "Vendas no período", valor: num(ind.vendasTotal) },
     { rotulo: "CAC", valor: ind.cac != null ? brl(ind.cac) : "—", nota: "vendas e marketing ÷ vendas novas" },
@@ -278,7 +278,7 @@ export function PainelIndicadores({ ind, anos }: { ind: Indicadores; anos?: Indi
     {
       rotulo: "Burn multiple (último ano)",
       valor: ind.burnMultiple == null ? "não queima caixa" : Number.isFinite(ind.burnMultiple) ? `${num(ind.burnMultiple)}×` : "sem ARR novo",
-      nota: "caixa queimado ÷ ARR novo; 1–2× é saudável",
+      nota: "caixa queimado ÷ ARR novo",
     },
     {
       rotulo: "Crescimento do MRR contratado",
@@ -293,14 +293,6 @@ export function PainelIndicadores({ ind, anos }: { ind: Indicadores; anos?: Indi
   ];
   return (
     <div>
-      {ind.mesesAbaixoFatorR > 0 && (
-        <div className="mb-3 rounded-lg border border-cream-deep bg-cream p-3 text-[12.5px]">
-          <b>Fator R:</b> a folha fica abaixo de 28% da receita em {ind.mesesAbaixoFatorR} mês(es), a partir de{" "}
-          {ind.primeiroMesAbaixoFatorR ? rotuloMes(ind.primeiroMesAbaixoFatorR) : "—"}. No Simples, isso leva o serviço para o Anexo V
-          (alíquota maior). Opções: subir o pró-labore, registrar a equipe de consultoria como folha, ou calcular o imposto pelo Simples
-          para ver o custo.
-        </div>
-      )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {itens.map((i) => (
           <div key={i.rotulo} className="rounded-lg border border-border-soft p-3">
@@ -317,7 +309,8 @@ export function PainelIndicadores({ ind, anos }: { ind: Indicadores; anos?: Indi
               <tr className="border-b border-border text-[11px] text-text-muted">
                 <th className="py-2 text-left">Ano</th>
                 <th className="text-right">Receita</th>
-                <th className="text-right">Resultado</th>
+                <th className="text-right">Margem bruta</th>
+                <th className="text-right">EBITDA</th>
                 <th className="text-right">Caixa no fim</th>
                 <th className="text-right">MRR no fim</th>
                 <th className="text-right">Clientes pagando</th>
@@ -331,7 +324,8 @@ export function PainelIndicadores({ ind, anos }: { ind: Indicadores; anos?: Indi
                 <tr key={a.ano} className="border-b border-border-soft">
                   <td className="py-1.5">{a.ano}</td>
                   <td className="text-right tabular-nums">{brl(a.receita)}</td>
-                  <td className="text-right tabular-nums">{brl(a.resultado)}</td>
+                  <td className="text-right tabular-nums">{a.margemBruta != null ? pct(a.margemBruta) : "—"}</td>
+                  <td className="text-right tabular-nums">{brl(a.ebitda)}</td>
                   <td className="text-right tabular-nums">{brl(a.caixaFim)}</td>
                   <td className="text-right tabular-nums">{brl(a.mrrFim)}</td>
                   <td className="text-right tabular-nums">{num(a.clientesFim)}</td>

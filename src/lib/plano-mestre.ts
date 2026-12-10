@@ -60,7 +60,10 @@ export type Comportamento =
   | "cronograma"
   | "fator_r"
   | "piso_percentual"
-  | "percentual_faixas";
+  | "percentual_faixas"
+  | "pessoas"
+  | "anual_provisionado"
+  | "manual";
 
 export const COMPORTAMENTOS: { value: Comportamento; label: string; ajuda: string }[] = [
   { value: "fixo", label: "Fixo", ajuda: "Mesmo valor todo mês, com reajuste anual opcional." },
@@ -90,6 +93,17 @@ export const COMPORTAMENTOS: { value: Comportamento; label: string; ajuda: strin
     ajuda: "Um percentual diferente da receita em cada faixa (ex.: orçamento de associações: 2%, depois 1%, depois 0,5%).",
   },
   {
+    value: "pessoas",
+    label: "Por pessoa",
+    ajuda: "Uma linha com o valor de cada pessoa e a partir de quando muda (ex.: pró-labore de cada sócia).",
+  },
+  {
+    value: "anual_provisionado",
+    label: "Valor anual provisionado",
+    ajuda: "Você informa quanto vai gastar em cada ano e o plano provisiona 1/12 por mês (ex.: feiras e eventos).",
+  },
+  { value: "manual", label: "Lançado mês a mês", ajuda: "Você lança o valor de cada mês que tiver gasto previsto." },
+  {
     value: "fator_r",
     label: "Pró-labore pelo Fator R",
     ajuda: "Pró-labore mínimo para a folha dos últimos 12 meses chegar ao alvo (28%) da receita — mantém a empresa no Anexo III do Simples.",
@@ -97,6 +111,7 @@ export const COMPORTAMENTOS: { value: Comportamento; label: string; ajuda: strin
 ];
 
 export type Faixa = { ate: number; valor: number };
+export type PessoaRegra = { nome: string; valores: { a_partir: string; valor: number }[]; ate?: string | null };
 export type FaixaPct = { ate: number; pct: number };
 export type Depois = { largura: number; incremento: number; fator: number };
 
@@ -120,6 +135,9 @@ export type ParametrosRegra = {
   alvo?: number; // fator_r
   piso?: number;
   teto?: number | null;
+  pessoas?: PessoaRegra[]; // pessoas: valor de cada pessoa por período ("AAAA-MM")
+  anuais?: Record<string, number>; // anual_provisionado: ano "AAAA" -> valor do ano (1/12 por mês)
+  mensal?: Record<string, number>; // manual: "AAAA-MM" -> valor
 };
 
 export type GrupoRegra = "estrutura" | "evolucao" | "programa";
@@ -140,6 +158,8 @@ export type Regra = {
   /** Código do plano de contas (ex.: "1.1.1") — define a linha da DRE. */
   codigo: string | null;
   conta: string | null;
+  /** Por que a linha tem esse valor (obrigatório nas linhas lançadas à mão). */
+  justificativa?: string | null;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -203,6 +223,15 @@ export type ProgramaCenario = {
   valuation_pre?: number; // equity
 };
 
+/** Programa aprovado: o custo e o aporte saem da prestação de contas (previsto → negociado →
+ * realizado), não de regras do plano. Aporte = parte paga pela subvenção; contrapartida é só custo. */
+export type ProgramaExecucao = {
+  id: string;
+  nome: string;
+  custos: Record<string, number>; // "AAAA-MM" -> despesas do programa (subvenção + contrapartida)
+  aportes: Record<string, number>; // "AAAA-MM" -> parte paga pelo programa
+};
+
 export type Rodada = { ativa: boolean; mes: string; valor: number; valuation_pre: number };
 
 export const CONVERSAO_WOW: ConversaoMutuo = {
@@ -246,6 +275,9 @@ export type Premissas = {
   socias_vendas: number;
   /** Receita média mensal do ano anterior ao início do plano (para regras com revisão anual). */
   receita_ano_anterior_inicial: number;
+  /** Fator R abaixo de 28% no Simples: "anexo_v" aceita o imposto maior; "complementar" soma ao
+   * pró-labore o necessário para a folha chegar a 28% da receita dos 12 meses (Anexo III). */
+  fator_r_decisao: "anexo_v" | "complementar";
 };
 
 export type ConsultoriaPremissas = {
@@ -303,13 +335,14 @@ export const PREMISSAS_PADRAO: Premissas = {
   crescimento: { modo: "mrr", inicial: 0.1, final: 0.06, receita_virada: 4_800_000 },
   socias_vendas: 2,
   receita_ano_anterior_inicial: 0,
+  fator_r_decisao: "anexo_v",
   consultoria: {
     ativa: true,
     inicio: "2027-07",
     vendas_mes: 1,
     crescimento_inicial_ano: 0.15,
     crescimento_final_ano: 0.038,
-    capacidade_simultanea: 10,
+    capacidade_simultanea: 8,
   },
   assinatura_direta: { preco_implantacao: 10000, parcelas: 3 },
 };
@@ -506,6 +539,32 @@ export function custoDaRegra(
       else v = p.repetir_ultimo ? valores[valores.length - 1] : 0;
       break;
     }
+    case "pessoas": {
+      v = 0;
+      for (const pe of p.pessoas ?? []) {
+        if (pe.ate && mes > pe.ate.slice(0, 7)) continue;
+        const vigente = [...(pe.valores ?? [])]
+          .filter((x) => x.a_partir && x.a_partir.slice(0, 7) <= mes)
+          .sort((a, b) => (a.a_partir < b.a_partir ? -1 : 1))
+          .pop();
+        v += vigente?.valor ?? 0;
+      }
+      break;
+    }
+    case "anual_provisionado": {
+      const anos = Object.keys(p.anuais ?? {}).sort();
+      const ano = mes.slice(0, 4);
+      let anual = p.anuais?.[ano];
+      if (anual == null && p.repetir_ultimo) {
+        const anterior = anos.filter((a) => a < ano).pop();
+        anual = anterior ? p.anuais![anterior] : undefined;
+      }
+      v = (anual ?? 0) / 12;
+      break;
+    }
+    case "manual":
+      v = p.mensal?.[mes] ?? 0;
+      break;
     case "fator_r": {
       // Folha dos 12 meses (11 anteriores + este) precisa ser ≥ alvo × receita dos 12 meses.
       const alvo = p.alvo ?? 0.28;
@@ -579,6 +638,11 @@ export type MesPlano = {
   vendasConsultoria: number;
   vendasDiretas: number;
   regime: "fixo" | "simples_iii" | "simples_v" | "presumido";
+  /** Despesas executadas com programas aprovados (linha sinalizada no resultado). */
+  custosProgramas: number;
+  custosProgramasPor: Record<string, number>;
+  aportesPor: Record<string, number>; // nome do programa -> aporte do mês
+  complementoFatorR: number; // pró-labore somado para manter o Anexo III (quando a decisão é complementar)
 };
 
 export type Diluicao = {
@@ -659,6 +723,7 @@ export function simularPlano(
   premissasEntrada: Partial<Premissas>,
   todasRegras: Regra[],
   tributos: ParametrosTributarios = PARAMETROS_TRIBUTARIOS_PADRAO,
+  programasAprovados: ProgramaExecucao[] = [],
 ): ResultadoPlano {
   const p = normalizarPremissas(premissasEntrada);
   const n = Math.max(1, Math.min(120, p.horizonte_meses));
@@ -675,11 +740,11 @@ export function simularPlano(
   let ritmoConsultoria = 0; // vendas de consultoria/mês (sem arredondar), cresce pela taxa anual
   const mensalidadeDe = (porte: string) => portesInfo.get(porte)?.porte.mensalidade ?? 0;
 
-  // O custo existe com ou sem programa: as linhas pagas por um programa entram no resultado,
-  // e o dinheiro do programa entra no caixa como aporte.
+  // Programas aprovados vêm da prestação de contas (custo + aporte); regras do grupo "programa"
+  // não entram mais no plano.
   const regras = todasRegras
     .filter((r) => r.ativo)
-    .filter((r) => r.grupo === "estrutura" || r.grupo === "programa" || p.incluir_evolucao)
+    .filter((r) => r.grupo === "estrutura" || (r.grupo === "evolucao" && p.incluir_evolucao))
     .filter((r) => !p.regras_desligadas.includes(r.id));
   const regrasEquipeVendas = regras.filter((r) => r.comportamento === "capacidade" && r.parametros?.equipe === "vendas");
 
@@ -691,10 +756,26 @@ export function simularPlano(
   }
 
   const aportesPorMes = new Array(n).fill(0);
+  const aportesPorNome: Record<string, number>[] = Array.from({ length: n }, () => ({}));
+  const aprovadosIds = new Set(programasAprovados.map((x) => x.id));
   for (const prog of p.programas ?? []) {
+    // Programa já aprovado: o aporte vem da prestação de contas, não da simulação.
+    if (prog.programa_id && aprovadosIds.has(prog.programa_id)) continue;
     for (const parc of prog.parcelas ?? []) {
       const i = mesIndex(p.inicio, parc.mes);
-      if (i >= 0 && i < n) aportesPorMes[i] += parc.valor || 0;
+      if (i >= 0 && i < n) {
+        aportesPorMes[i] += parc.valor || 0;
+        aportesPorNome[i][prog.nome] = (aportesPorNome[i][prog.nome] ?? 0) + (parc.valor || 0);
+      }
+    }
+  }
+  for (const prog of programasAprovados) {
+    for (const [mes, v] of Object.entries(prog.aportes)) {
+      const i = mesIndex(p.inicio, mes);
+      if (i >= 0 && i < n && v) {
+        aportesPorMes[i] += v;
+        aportesPorNome[i][prog.nome] = (aportesPorNome[i][prog.nome] ?? 0) + v;
+      }
     }
   }
   let caixaSemProgramas = p.caixa_inicial;
@@ -877,12 +958,35 @@ export function simularPlano(
       custos[linhaDreDoCodigo(r.codigo)] += v;
       folhaFatorR += v;
     }
+    // Decisão do Fator R: complementar o pró-labore para a folha chegar a 28% da receita dos 12 meses
+    // enquanto a empresa está no Simples.
+    let complementoFatorR = 0;
+    if (p.imposto.modo === "simples" && p.fator_r_decisao === "complementar") {
+      const receita12ComEste = receita12 + receita;
+      if (receita12ComEste > 0 && receita12ComEste <= LIMITE_SIMPLES_ANUAL) {
+        complementoFatorR = Math.max(0, 0.28 * receita12ComEste - (folhaOutras12 + folhaFatorR));
+        if (complementoFatorR > 0) {
+          porRegra.__complemento_fator_r = complementoFatorR;
+          custos.ga += complementoFatorR;
+          folhaFatorR += complementoFatorR;
+        }
+      }
+    }
     historico.push({ receita, folhaOutras, folhaFatorR });
     const h12 = historico.slice(-12);
     const rbt12 = h12.reduce((s, h) => s + h.receita, 0);
     const folha12 = h12.reduce((s, h) => s + h.folhaOutras + h.folhaFatorR, 0);
     const fatorR = rbt12 > 0 ? folha12 / rbt12 : null;
 
+    const custosProgramasPor: Record<string, number> = {};
+    let custosProgramas = 0;
+    for (const prog of programasAprovados) {
+      const v = prog.custos[mes] ?? 0;
+      if (v) {
+        custosProgramasPor[prog.nome] = (custosProgramasPor[prog.nome] ?? 0) + v;
+        custosProgramas += v;
+      }
+    }
     const custoTotal = Object.values(custos).reduce((s, x) => s + x, 0);
 
     // Imposto: alíquota fixa, ou Simples (Fator R decide Anexo III ou V) até R$ 4,8 mi de receita em
@@ -899,14 +1003,14 @@ export function simularPlano(
         regime = simples.anexo === "III" ? "simples_iii" : "simples_v";
       } else {
         const folhaMes = folhaOutras + folhaFatorR;
-        const pos = calcularTributosPosSimples(receita, Math.max(0, custoTotal - folhaMes), ano, tributos);
+        const pos = calcularTributosPosSimples(receita, Math.max(0, custoTotal + custosProgramas - folhaMes), ano, tributos);
         impostos = pos.deducoes + pos.irpjCsll;
         aliquota = receita > 0 ? impostos / receita : 0;
         regime = "presumido";
       }
     }
 
-    const resultado = receita - impostos - custoTotal;
+    const resultado = receita - impostos - custoTotal - custosProgramas;
     const aportes = aportesPorMes[i];
     caixaSemProgramas += resultado;
     caixa += resultado + aportes;
@@ -942,6 +1046,10 @@ export function simularPlano(
       vendasConsultoria: vendasConsultoriaMes,
       vendasDiretas: vendasDiretasMes,
       regime,
+      custosProgramas,
+      custosProgramasPor,
+      aportesPor: aportesPorNome[i],
+      complementoFatorR,
     });
     carteiraAnterior = carteira;
     mrrContratadoAnterior = mrrContratado;
@@ -1050,7 +1158,7 @@ export type Indicadores = {
   ticketMensalidade: number | null;
   receitaTotal: number;
   resultadoTotal: number;
-  margemBrutaPct: number | null; // (receita − impostos − CSP) / receita
+  margemBrutaPct: number | null; // (receita líquida − CSP) / receita líquida
   margemResultadoPct: number | null;
   vendasTotal: number;
   cac: number | null; // vendas e marketing ÷ vendas novas
@@ -1080,6 +1188,8 @@ export type IndicadorAno = {
   vendas: number;
   crescimentoMedioMes: number | null;
   burnMultiple: number | null;
+  margemBruta: number | null; // sobre a receita líquida
+  ebitda: number;
 };
 
 function crescimentoMedio(inicio: number, fim: number, meses: number): number | null {
@@ -1092,6 +1202,13 @@ function burn(fatia: MesPlano[], mrrAntes: number): number | null {
   if (queima <= 0) return null;
   const arrNovo = ((fatia[fatia.length - 1]?.receitaMensalidade ?? 0) - mrrAntes) * 12;
   return arrNovo > 0 ? queima / arrNovo : Infinity;
+}
+
+/** Margem bruta de um período: (receita − impostos − CSP) ÷ (receita − impostos). */
+export function margemBrutaDe(meses: MesPlano[]): number | null {
+  const liq = meses.reduce((s, m) => s + m.receita - m.impostos, 0);
+  const csp = meses.reduce((s, m) => s + m.custos.csp, 0);
+  return liq > 0 ? (liq - csp) / liq : null;
 }
 
 export function indicadoresPorAno(r: ResultadoPlano): IndicadorAno[] {
@@ -1112,6 +1229,8 @@ export function indicadoresPorAno(r: ResultadoPlano): IndicadorAno[] {
       vendas: fatia.reduce((s, x) => s + x.vendasNovas, 0),
       crescimentoMedioMes: crescimentoMedio(antes?.mrrContratado ?? fatia[0].mrrContratado, ult.mrrContratado, antes ? 12 : fatia.length - 1),
       burnMultiple: burn(fatia, antes?.receitaMensalidade ?? 0),
+      margemBruta: margemBrutaDe(fatia),
+      ebitda: fatia.reduce((s, x) => s + x.resultado, 0),
     });
   }
   return out;
@@ -1125,7 +1244,8 @@ export function calcularIndicadores(r: ResultadoPlano, p: Premissas): Indicadore
   const csp = m.reduce((s, x) => s + x.custos.csp, 0);
   const sm = m.reduce((s, x) => s + x.custos.sm, 0);
   const vendasTotal = m.reduce((s, x) => s + x.vendasNovas, 0);
-  const margemBrutaPct = receitaTotal > 0 ? (receitaTotal - impostos - csp) / receitaTotal : null;
+  const receitaLiquida = receitaTotal - impostos;
+  const margemBrutaPct = receitaLiquida > 0 ? (receitaLiquida - csp) / receitaLiquida : null;
   const ticket = ultimo && ultimo.clientesAtivos > 0 ? ultimo.receitaMensalidade / ultimo.clientesAtivos : r.ticketMedioMensalidade;
   const churnMensal = 1 - Math.pow(Math.max(0, Math.min(1, p.renovacao_anual_pct)), 1 / 12);
   const vidaMediaMeses = churnMensal > 0 ? Math.min(120, 1 / churnMensal) : 120;
