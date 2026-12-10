@@ -44,7 +44,9 @@ export function resumoRegra(r: RegraComDetalhes): string {
     case "piso_percentual": {
       const bf = DIRECIONADORES.find((d) => d.value === p.base_faixas)?.label.toLowerCase() ?? "";
       const f = (p.faixas ?? []).map((x) => `até ${fmtBase(p.base_faixas, x.ate)}: ${brl(x.valor)}`).join(" · ");
-      return `Fixo por ${bf} (${f}); passa a crescer quando ${pct(p.percentual ?? 0, 1)} da ${base} ultrapassa o fixo`;
+      return p.excedente
+        ? `Variável: o que ${pct(p.percentual ?? 0, 1)} da ${base} passar do fixo (fixo por ${bf}: ${f}, lançado na outra conta)`
+        : `Fixo por ${bf} (${f}); passa a crescer quando ${pct(p.percentual ?? 0, 1)} da ${base} ultrapassa o fixo`;
     }
     case "percentual_faixas":
       return `Por ${base}: ${(p.faixas_pct ?? []).map((x) => `até ${fmtBase(p.base, x.ate)}: ${pct(x.pct, 1)}`).join(" · ")}`;
@@ -288,6 +290,10 @@ export function FormRegra({
             <label className="flex items-center gap-2">
               Alvo sobre a receita (só conta quando passa do fixo)
               <CampoPct valor={p.percentual ?? 0} onChange={(v) => setP({ percentual: v })} />
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={!!p.excedente} onChange={(e) => setP({ excedente: e.target.checked })} />
+              Esta linha é só a parte variável (o fixo está lançado em outra conta)
             </label>
           </div>
         )}

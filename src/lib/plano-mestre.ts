@@ -135,6 +135,7 @@ export type ParametrosRegra = {
   alvo?: number; // fator_r
   piso?: number;
   teto?: number | null;
+  excedente?: boolean; // piso_percentual: conta só o que passa do fixo (o fixo está em outra linha)
   pessoas?: PessoaRegra[]; // pessoas: valor de cada pessoa por período ("AAAA-MM")
   anuais?: Record<string, number>; // anual_provisionado: ano "AAAA" -> valor do ano (1/12 por mês)
   mensal?: Record<string, number>; // manual: "AAAA-MM" -> valor
@@ -520,7 +521,8 @@ export function custoDaRegra(
     }
     case "piso_percentual": {
       const piso = valorEscala((p.base_faixas && d[p.base_faixas]) || 0, p.faixas ?? [], p.depois);
-      v = Math.max(piso, base * (p.percentual ?? 0));
+      // excedente: só a parte variável (o fixo fica lançado em outra conta).
+      v = p.excedente ? Math.max(0, base * (p.percentual ?? 0) - piso) : Math.max(piso, base * (p.percentual ?? 0));
       break;
     }
     case "percentual_faixas": {
