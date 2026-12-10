@@ -230,7 +230,8 @@ export type ProgramaExecucao = {
   id: string;
   nome: string;
   custos: Record<string, number>; // "AAAA-MM" -> despesas do programa (subvenção + contrapartida)
-  aportes: Record<string, number>; // "AAAA-MM" -> parte paga pelo programa
+  aportes: Record<string, number>; // "AAAA-MM" -> parte paga pelo programa (= despesas da subvenção)
+  contrapartidas: Record<string, number>; // "AAAA-MM" -> parte paga pela TFO
 };
 
 export type Rodada = { ativa: boolean; mes: string; valor: number; valuation_pre: number };
@@ -642,7 +643,8 @@ export type MesPlano = {
   regime: "fixo" | "simples_iii" | "simples_v" | "presumido";
   /** Despesas executadas com programas aprovados (linha sinalizada no resultado). */
   custosProgramas: number;
-  custosProgramasPor: Record<string, number>;
+  custosProgramasPor: Record<string, number>; // despesas pagas pela subvenção, por programa
+  contrapartidaPor: Record<string, number>; // contrapartida da TFO, por programa
   aportesPor: Record<string, number>; // nome do programa -> aporte do mês
   complementoFatorR: number; // pró-labore somado para manter o Anexo III (quando a decisão é complementar)
 };
@@ -981,13 +983,14 @@ export function simularPlano(
     const fatorR = rbt12 > 0 ? folha12 / rbt12 : null;
 
     const custosProgramasPor: Record<string, number> = {};
+    const contrapartidaPor: Record<string, number> = {};
     let custosProgramas = 0;
     for (const prog of programasAprovados) {
-      const v = prog.custos[mes] ?? 0;
-      if (v) {
-        custosProgramasPor[prog.nome] = (custosProgramasPor[prog.nome] ?? 0) + v;
-        custosProgramas += v;
-      }
+      const contra = prog.contrapartidas?.[mes] ?? 0;
+      const sub = (prog.custos[mes] ?? 0) - contra;
+      if (sub) custosProgramasPor[prog.nome] = (custosProgramasPor[prog.nome] ?? 0) + sub;
+      if (contra) contrapartidaPor[prog.nome] = (contrapartidaPor[prog.nome] ?? 0) + contra;
+      custosProgramas += sub + contra;
     }
     const custoTotal = Object.values(custos).reduce((s, x) => s + x, 0);
 
@@ -1050,6 +1053,7 @@ export function simularPlano(
       regime,
       custosProgramas,
       custosProgramasPor,
+      contrapartidaPor,
       aportesPor: aportesPorNome[i],
       complementoFatorR,
     });

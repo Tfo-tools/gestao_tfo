@@ -92,15 +92,17 @@ export async function carregarProgramasAprovados(supabase: Supa): Promise<Progra
     const orc = await carregarOrcamentoTempo(supabase, prog.id);
     const custos: Record<string, number> = {};
     const aportes: Record<string, number> = {};
+    const contrapartidas: Record<string, number> = {};
+    const soma = (o: Record<string, number>, m: string, v: number) => (o[m] = Math.round(((o[m] ?? 0) + v) * 100) / 100);
     for (const l of orc.linhas) {
       l.meses.forEach((c, i) => {
         const mes = orc.meses[i];
         if (!c.val) return;
-        custos[mes] = (custos[mes] ?? 0) + c.val;
-        if (!l.contrapartida) aportes[mes] = (aportes[mes] ?? 0) + c.val;
+        soma(custos, mes, c.val);
+        soma(l.contrapartida ? contrapartidas : aportes, mes, c.val);
       });
     }
-    out.push({ id: prog.id, nome: nomeCurto(prog.nome), custos, aportes });
+    out.push({ id: prog.id, nome: nomeCurto(prog.nome), custos, aportes, contrapartidas });
   }
   return out;
 }

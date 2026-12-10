@@ -15,7 +15,7 @@ type Linha = {
 
 const REGIME = { fixo: "alíquota fixa", simples_iii: "Simples – Anexo III", simples_v: "Simples – Anexo V", presumido: "Lucro presumido" } as const;
 
-function nomesDe(meses: MesPlano[], campo: "custosProgramasPor" | "aportesPor"): string[] {
+function nomesDe(meses: MesPlano[], campo: "custosProgramasPor" | "contrapartidaPor" | "aportesPor"): string[] {
   const s = new Set<string>();
   for (const m of meses) for (const [k, v] of Object.entries(m[campo])) if (v) s.add(k);
   return [...s];
@@ -31,7 +31,7 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
   const liq = (m: MesPlano) => m.receita - m.impostos;
   const bruto = (m: MesPlano) => liq(m) - m.custos.csp;
   const ebitda = (m: MesPlano) => m.resultado;
-  const programasCusto = nomesDe(meses, "custosProgramasPor");
+  const programasCusto = [...new Set([...nomesDe(meses, "custosProgramasPor"), ...nomesDe(meses, "contrapartidaPor")])];
   const programasAporte = nomesDe(meses, "aportesPor");
   const margem = (num_: (m: MesPlano) => number) => (c: Coluna) => {
     const l = somaCol(c, liq);
@@ -61,7 +61,10 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
   if (meses.some((m) => m.custos.marca)) linhas.push({ rotulo: "(−) Marca e lançamento", valor: neg((m) => m.custos.marca) });
   if (meses.some((m) => m.custos.outros)) linhas.push({ rotulo: "(−) Outros", valor: neg((m) => m.custos.outros) });
   for (const nome of programasCusto) {
-    linhas.push({ rotulo: `(−) Despesas executadas com o ${nome}`, valor: neg((m) => m.custosProgramasPor[nome] ?? 0), tipo: "programa" });
+    linhas.push(
+      { rotulo: `(−) ${nome}: despesas pagas pelo programa`, valor: neg((m) => m.custosProgramasPor[nome] ?? 0), tipo: "programa" },
+      { rotulo: `(−) ${nome}: contrapartida da TFO`, valor: neg((m) => m.contrapartidaPor[nome] ?? 0), tipo: "programa" },
+    );
   }
   linhas.push(
     { rotulo: "EBITDA", valor: s(ebitda), tipo: "total", separador: true },
