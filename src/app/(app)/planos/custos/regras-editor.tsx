@@ -51,6 +51,7 @@ function exemplo(receita: number, ativos: number, novos: number, impl: number, h
     equipe_vendas: 2 + Math.ceil(Math.max(0, novos - 1) / 2.2),
     vendas_consultoria: Math.min(novos, 1),
     vendas_diretas: Math.max(0, novos - 1),
+    receita_produto: receita * 0.6,
   };
 }
 

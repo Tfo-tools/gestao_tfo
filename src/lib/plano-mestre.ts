@@ -31,7 +31,8 @@ export type Direcionador =
   | "receita_media_ano_anterior"
   | "equipe_vendas"
   | "vendas_consultoria"
-  | "vendas_diretas";
+  | "vendas_diretas"
+  | "receita_produto";
 
 export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$" | "un" | "h" }[] = [
   { value: "receita", label: "Receita total do mês", unidade: "R$" },
@@ -47,6 +48,7 @@ export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$"
   { value: "equipe_vendas", label: "Pessoas em vendas (sócias + equipe contratada)", unidade: "un" },
   { value: "vendas_consultoria", label: "Vendas com consultoria no mês", unidade: "un" },
   { value: "vendas_diretas", label: "Vendas diretas de assinatura no mês", unidade: "un" },
+  { value: "receita_produto", label: "Receita do produto (mensalidades + implementações)", unidade: "R$" },
 ];
 
 export type Comportamento =
@@ -849,6 +851,7 @@ export function simularPlano(
       equipe_vendas: 0,
       vendas_consultoria: vendasConsultoriaMes,
       vendas_diretas: vendasDiretasMes,
+      receita_produto: receitaMensalidade + receitaImplantacao,
     };
     d.equipe_vendas = p.socias_vendas + regrasEquipeVendas.reduce((s, r) => s + pessoasDaRegra(r, mes, d), 0);
 
