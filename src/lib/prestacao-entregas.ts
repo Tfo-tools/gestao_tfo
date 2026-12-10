@@ -28,6 +28,7 @@ export type RubricaDaAtividade = {
   fonte: string;
   contrapartida: boolean;
   valorContrato: number; // soma das linhas da rúbrica (teto do contrato)
+  evidenciaExigida: string | null; // o que o prestador deve entregar nesta atividade, por esta rúbrica
   entregas: EntregaConfirmada[];
 };
 
@@ -99,7 +100,7 @@ function semanasEntre(ini: string, fim: string): string[] {
 }
 
 type AtividadeRaw = { id: string; codigo: string; nome: string; responsavel: string | null; data_inicio: string; data_fim: string; ordem: number | null };
-type VincRaw = { atividade_id: string; rubrica_id: string };
+type VincRaw = { atividade_id: string; rubrica_id: string; evidencia_exigida: string | null };
 type RubRaw = { id: string; nome: string; fonte: string | null };
 type LinhaRaw = { rubrica_id: string | null; valor: number };
 type DespesaRaw = { valor_total: number };
@@ -118,7 +119,7 @@ export async function carregarCronogramaEntregas(
   const [{ data: programa }, atividadesRes, vincRes, { data: rubricasRaw }, { data: linhasRaw }, { data: despesasRaw }, entregasRes, depsRes] = await Promise.all([
     supabase.from("programas_investimento").select("valor_subvencao, data_inicio_vigencia").eq("id", programaId).maybeSingle(),
     admin.from("programa_atividades").select("id, codigo, nome, responsavel, data_inicio, data_fim, ordem").eq("programa_id", programaId).order("ordem"),
-    admin.from("atividade_rubrica").select("atividade_id, rubrica_id"),
+    admin.from("atividade_rubrica").select("atividade_id, rubrica_id, evidencia_exigida"),
     supabase.from("programa_rubricas").select("id, nome, fonte").eq("programa_id", programaId),
     supabase.from("programa_linhas_previstas").select("rubrica_id, valor").eq("programa_id", programaId),
     supabase.from("despesas").select("valor_total").eq("programa_id", programaId),
@@ -140,7 +141,11 @@ export async function carregarCronogramaEntregas(
   for (const l of linhas) { if (!l.rubrica_id) continue; valorRub.set(l.rubrica_id, r2((valorRub.get(l.rubrica_id) ?? 0) + Number(l.valor))); }
   // rúbricas de cada atividade
   const rubsDaAtiv = new Map<string, string[]>();
-  for (const v of vinc) rubsDaAtiv.set(v.atividade_id, [...(rubsDaAtiv.get(v.atividade_id) ?? []), v.rubrica_id]);
+  const evidPorAR = new Map<string, string | null>(); // `${atividade}|${rubrica}` -> evidência exigida
+  for (const v of vinc) {
+    rubsDaAtiv.set(v.atividade_id, [...(rubsDaAtiv.get(v.atividade_id) ?? []), v.rubrica_id]);
+    evidPorAR.set(`${v.atividade_id}|${v.rubrica_id}`, v.evidencia_exigida ?? null);
+  }
   // entregas confirmadas por atividade+rúbrica
   const entregaPorAR = new Map<string, EntregaConfirmada[]>();
   const entregaMesPrevPorAtiv = new Map<string, Set<string>>(); // atividade -> meses previstos já cobertos
@@ -172,6 +177,7 @@ export async function carregarCronogramaEntregas(
         fonte,
         contrapartida: fonte === "contrapartida",
         valorContrato: valorRub.get(rid) ?? 0,
+        evidenciaExigida: evidPorAR.get(`${a.id}|${rid}`) ?? null,
         entregas: (entregaPorAR.get(`${a.id}|${rid}`) ?? []).sort((x, y) => x.mesReal.localeCompare(y.mesReal)),
       };
     }).sort((x, y) => (x.contrapartida === y.contrapartida ? y.valorContrato - x.valorContrato : x.contrapartida ? 1 : -1));

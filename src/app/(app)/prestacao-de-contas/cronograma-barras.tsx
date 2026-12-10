@@ -390,6 +390,7 @@ function LancarEntrega({ programaId, atividadeId, rubricas, mesPrevisto, onRefre
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [busy, start] = useTransition();
+  const rubSel = rubricas.find((r) => r.rubricaId === rubricaId);
 
   function salvar() {
     if (!rubricaId) { setErro("Escolha a rúbrica que paga."); return; }
@@ -446,6 +447,11 @@ function LancarEntrega({ programaId, atividadeId, rubricas, mesPrevisto, onRefre
           <input type="text" inputMode="decimal" placeholder="0,00" className="input input-compacto" value={valor} onChange={(e) => setValor(e.target.value)} />
         </label>
       </div>
+      {rubSel?.evidenciaExigida && (
+        <p className="rounded-lg bg-primary-soft/60 px-2.5 py-1.5 text-[10.5px] leading-snug text-primary-deep">
+          <b>Evidência a enviar</b> (ancorada no projeto): {rubSel.evidenciaExigida}
+        </p>
+      )}
       <label className="flex flex-col gap-1 text-[10px] font-medium uppercase tracking-wide text-text-muted">Evidência de entrega
         <input type="file" className="text-[11px]" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
       </label>
