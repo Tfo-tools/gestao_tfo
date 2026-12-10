@@ -68,3 +68,10 @@ export async function carregarProgramasCaptacao(
       .map((x) => ({ mes: String(x.data_prevista).slice(0, 7), valor: Number(x.valor ?? 0) })),
   }));
 }
+
+/** Parâmetros tributários de Configurações (lucro presumido e reforma); o que faltar usa o padrão. */
+export async function carregarTributos(supabase: Supa) {
+  const { parametrosTributariosDe } = await import("@/lib/impostos");
+  const { data } = await supabase.from("parametros_tributarios").select("*").limit(1).maybeSingle();
+  return parametrosTributariosDe(data as Record<string, unknown> | null);
+}

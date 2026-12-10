@@ -1,20 +1,21 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { aplicarProduto, calcularIndicadores, normalizarPremissas, rotuloMes, simularPlano } from "@/lib/plano-mestre";
-import { carregarProduto, carregarRegras } from "@/lib/plano-mestre-dados";
+import { carregarProduto, carregarRegras, carregarTributos } from "@/lib/plano-mestre-dados";
 import { brl, num, pct } from "../formato";
 
 export default async function CompararPage() {
   const supabase = await createClient();
-  const [{ data: planos }, regras, produto] = await Promise.all([
+  const [{ data: planos }, regras, produto, tributos] = await Promise.all([
     supabase.from("pm_planos").select("id, nome, is_base, premissas").order("created_at"),
     carregarRegras(supabase),
     carregarProduto(supabase),
+    carregarTributos(supabase),
   ]);
 
   const linhas = (planos ?? []).map((pl) => {
     const p = aplicarProduto(normalizarPremissas(pl.premissas), produto?.config);
-    const r = simularPlano(p, regras);
+    const r = simularPlano(p, regras, tributos);
     return { pl, p, r, ind: calcularIndicadores(r, p) };
   });
 

@@ -2,17 +2,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { normalizarPremissas } from "@/lib/plano-mestre";
-import { carregarProduto, carregarProgramasCaptacao, carregarRegras } from "@/lib/plano-mestre-dados";
+import { carregarProduto, carregarProgramasCaptacao, carregarRegras, carregarTributos } from "@/lib/plano-mestre-dados";
 import { PlanoEditor } from "./plano-editor";
 
 export default async function CenarioPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const supabase = await createClient();
-  const [{ data: plano }, regras, produto, programasCaptacao] = await Promise.all([
+  const [{ data: plano }, regras, produto, programasCaptacao, tributos] = await Promise.all([
     supabase.from("pm_planos").select("id, nome, descricao, is_base, premissas").eq("id", id).single(),
     carregarRegras(supabase),
     carregarProduto(supabase),
     carregarProgramasCaptacao(supabase),
+    carregarTributos(supabase),
   ]);
   if (!plano) notFound();
 
@@ -29,6 +30,7 @@ export default async function CenarioPage({ params }: { params: Promise<{ id: st
         regras={regras}
         produto={produto?.config ?? null}
         programasCaptacao={programasCaptacao}
+        tributos={tributos}
       />
     </div>
   );

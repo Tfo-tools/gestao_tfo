@@ -2,15 +2,16 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { NovoPlanoForm } from "./novo-cenario-form";
 import { aplicarProduto, normalizarPremissas, simularPlano } from "@/lib/plano-mestre";
-import { carregarProduto, carregarRegras } from "@/lib/plano-mestre-dados";
+import { carregarProduto, carregarRegras, carregarTributos } from "@/lib/plano-mestre-dados";
 import { brl, rotuloMesIso } from "../formato";
 
 export default async function CenariosPage() {
   const supabase = await createClient();
-  const [{ data: planos }, regras, produto] = await Promise.all([
+  const [{ data: planos }, regras, produto, tributos] = await Promise.all([
     supabase.from("pm_planos").select("id, nome, descricao, is_base, premissas, updated_at").order("created_at"),
     carregarRegras(supabase),
     carregarProduto(supabase),
+    carregarTributos(supabase),
   ]);
 
   return (
@@ -42,7 +43,7 @@ export default async function CenariosPage() {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {(planos ?? []).map((p) => {
-          const r = simularPlano(aplicarProduto(normalizarPremissas(p.premissas), produto?.config), regras);
+          const r = simularPlano(aplicarProduto(normalizarPremissas(p.premissas), produto?.config), regras, tributos);
           return (
             <Link
               key={p.id}

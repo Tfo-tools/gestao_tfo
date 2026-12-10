@@ -1,16 +1,17 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { aplicarProduto, calcularIndicadores, indicadoresPorAno, normalizarPremissas, simularPlano } from "@/lib/plano-mestre";
-import { carregarProduto, carregarRegras } from "@/lib/plano-mestre-dados";
+import { carregarProduto, carregarRegras, carregarTributos } from "@/lib/plano-mestre-dados";
 import { PainelIndicadores } from "../cenarios/[id]/paineis";
 
 export default async function IndicadoresPlanosPage({ searchParams }: { searchParams: Promise<{ cenario?: string }> }) {
   const { cenario } = await searchParams;
   const supabase = await createClient();
-  const [{ data: planos }, regras, produto] = await Promise.all([
+  const [{ data: planos }, regras, produto, tributos] = await Promise.all([
     supabase.from("pm_planos").select("id, nome, is_base, premissas").order("created_at"),
     carregarRegras(supabase),
     carregarProduto(supabase),
+    carregarTributos(supabase),
   ]);
   const lista = planos ?? [];
   const atual = lista.find((x) => x.id === cenario) ?? lista.find((x) => x.is_base) ?? lista[0];
@@ -24,7 +25,7 @@ export default async function IndicadoresPlanosPage({ searchParams }: { searchPa
   }
 
   const p = aplicarProduto(normalizarPremissas(atual.premissas), produto?.config);
-  const r = simularPlano(p, regras);
+  const r = simularPlano(p, regras, tributos);
   const ind = calcularIndicadores(r, p);
 
   return (

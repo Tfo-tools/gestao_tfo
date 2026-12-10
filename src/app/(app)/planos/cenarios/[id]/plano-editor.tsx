@@ -20,6 +20,7 @@ import {
 } from "@/lib/plano-mestre";
 import { PainelProgramas, PainelIndicadores, type ProgramaCaptacao } from "./paineis";
 import { TabelaLinhas } from "./linhas";
+import type { ParametrosTributarios } from "@/lib/impostos";
 import { salvarPremissas } from "../../actions";
 import { CampoMes, CampoNumero, CampoPct, Secao } from "../../campos";
 import { brl, num, pct } from "../../formato";
@@ -32,9 +33,10 @@ type Props = {
   regras: Regra[];
   produto: ProdutoConfig | null;
   programasCaptacao: ProgramaCaptacao[];
+  tributos: ParametrosTributarios;
 };
 
-export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras, produto, programasCaptacao }: Props) {
+export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras, produto, programasCaptacao, tributos }: Props) {
   const [nome, setNome] = useState(nomeInicial);
   const [p, setP] = useState<Premissas>(premissasIniciais);
   const [sujo, setSujo] = useState(false);
@@ -44,7 +46,7 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
   const [detalhar, setDetalhar] = useState(false);
 
   const pCalculo = useMemo(() => aplicarProduto(p, produto), [p, produto]);
-  const r = useMemo(() => simularPlano(pCalculo, regras), [pCalculo, regras]);
+  const r = useMemo(() => simularPlano(pCalculo, regras, tributos), [pCalculo, regras, tributos]);
   const ind = useMemo(() => calcularIndicadores(r, pCalculo), [r, pCalculo]);
   const porAno = useMemo(() => indicadoresPorAno(r), [r]);
   const modoMrr = p.crescimento.modo === "mrr";
@@ -229,6 +231,63 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
           do Simples e o marco de escala do Sebrae.
         </p>
       </Secao>
+
+      {modoMrr && (
+        <Secao
+          titulo="Consultoria e assinatura direta"
+          ajuda="A consultoria cresce no próprio ritmo (produto maduro) e é limitada às consultorias que cabem ao mesmo tempo. Toda consultoria gera uma assinatura. O que a carteira de assinaturas precisa crescer além disso vira assinatura direta, com implementação cobrada à parte."
+        >
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px]">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={p.consultoria.ativa} onChange={(e) => mudar((d) => void (d.consultoria.ativa = e.target.checked))} />
+              calcular a consultoria separada
+            </label>
+            {p.consultoria.ativa && (
+              <>
+                <label className="flex items-center gap-2">
+                  Começa em
+                  <CampoMes valor={p.consultoria.inicio} onChange={(v) => mudar((d) => void (d.consultoria.inicio = v))} />
+                  com
+                  <CampoNumero valor={p.consultoria.vendas_mes} onChange={(v) => mudar((d) => void (d.consultoria.vendas_mes = v))} largura="w-14" />
+                  venda(s)/mês
+                </label>
+                <label className="flex items-center gap-2">
+                  Cresce
+                  <CampoPct valor={p.consultoria.crescimento_inicial_ano} onChange={(v) => mudar((d) => void (d.consultoria.crescimento_inicial_ano = v))} />
+                  ao ano no começo e
+                  <CampoPct valor={p.consultoria.crescimento_final_ano} onChange={(v) => mudar((d) => void (d.consultoria.crescimento_final_ano = v))} />
+                  ao ano na virada
+                </label>
+                <label className="flex items-center gap-2">
+                  Até
+                  <CampoNumero
+                    valor={p.consultoria.capacidade_simultanea}
+                    onChange={(v) => mudar((d) => void (d.consultoria.capacidade_simultanea = v))}
+                    largura="w-14"
+                  />
+                  consultorias ao mesmo tempo
+                </label>
+              </>
+            )}
+            <label className="flex items-center gap-2">
+              Implementação da assinatura direta
+              <CampoNumero
+                valor={p.assinatura_direta.preco_implantacao}
+                onChange={(v) => mudar((d) => void (d.assinatura_direta.preco_implantacao = v))}
+                prefixo="R$"
+                largura="w-28"
+              />
+              em
+              <CampoNumero valor={p.assinatura_direta.parcelas} onChange={(v) => mudar((d) => void (d.assinatura_direta.parcelas = v))} largura="w-12" />
+              parcelas
+            </label>
+          </div>
+          <p className="mt-2 text-[11px] text-text-faint">
+            Referência: o mercado brasileiro de consultoria em gestão cresce 3,8% ao ano (Mordor Intelligence, 2025–2031); a SPI Research
+            considera 10% ao ano saudável. 10 consultorias simultâneas = 320 h/mês das duas sócias.
+          </p>
+        </Secao>
+      )}
 
       <Secao
         titulo="Fases e vendas"
@@ -434,6 +493,8 @@ function TabelaResultado({ meses, visao, detalhar, regras }: { meses: MesPlano[]
   const linhas: Linha[] = [
     { rotulo: "Fase", valor: (c) => c.meses[c.meses.length - 1].fase ?? "—" },
     { rotulo: "Vendas novas", valor: (c) => num(soma(c, (m) => m.vendasNovas)) },
+    { rotulo: "com consultoria", recuo: true, valor: (c) => num(soma(c, (m) => m.vendasConsultoria)) },
+    { rotulo: "assinatura direta", recuo: true, valor: (c) => num(soma(c, (m) => m.vendasDiretas)) },
     { rotulo: "Carteira contratada (fim)", valor: (c) => num(ultimo(c, (m) => m.carteira)) },
     { rotulo: "MRR contratado (fim)", valor: (c) => brl(ultimo(c, (m) => m.mrrContratado)) },
     {
@@ -449,9 +510,18 @@ function TabelaResultado({ meses, visao, detalhar, regras }: { meses: MesPlano[]
     { rotulo: "Clientes pagando mensalidade (fim)", valor: (c) => num(ultimo(c, (m) => m.clientesAtivos)) },
     { rotulo: "Horas de consultoria", valor: (c) => num(soma(c, (m) => m.horasConsultoria)) },
     { rotulo: "Receita de consultoria", valor: (c) => brl(soma(c, (m) => m.receitaConsultoria)), separador: true },
+    { rotulo: "Receita de implementação (assinatura direta)", valor: (c) => brl(soma(c, (m) => m.receitaImplantacao)) },
     { rotulo: "Receita de mensalidades", valor: (c) => brl(soma(c, (m) => m.receitaMensalidade)) },
     { rotulo: "Receita bruta", valor: (c) => brl(soma(c, (m) => m.receita)), forte: true },
     { rotulo: "(−) Impostos", valor: (c) => brl(-soma(c, (m) => m.impostos)) },
+    {
+      rotulo: "Regime (fim do período)",
+      recuo: true,
+      valor: (c) =>
+        ({ fixo: "alíquota fixa", simples_iii: "Simples – Anexo III", simples_v: "Simples – Anexo V", presumido: "Lucro presumido" })[
+          c.meses[c.meses.length - 1].regime
+        ],
+    },
   ];
   for (const l of LINHAS_DRE) {
     const regrasDaLinha = regras.filter((r) => linhaDreDoCodigo(r.codigo) === l.value);
