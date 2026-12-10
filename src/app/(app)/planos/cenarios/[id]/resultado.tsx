@@ -186,12 +186,14 @@ export function DecisaoFatorR({
   alternativo,
   decisao,
   simples,
+  pendente,
   onDecidir,
 }: {
   atual: ResultadoPlano;
   alternativo: ResultadoPlano;
   decisao: "anexo_v" | "complementar";
   simples: boolean;
+  pendente: boolean;
   onDecidir: (d: "anexo_v" | "complementar") => void;
 }) {
   if (!simples) return null;
@@ -267,7 +269,11 @@ export function DecisaoFatorR({
         >
           Complementar o pró-labore e manter o Anexo III
         </button>
-        <span className="self-center text-text-muted">Salve o plano para gravar a decisão.</span>
+        <span className="self-center text-text-muted">
+          {pendente
+            ? "Salve o plano para gravar a decisão."
+            : `Decisão gravada: ${decisao === "complementar" ? "complementar o pró-labore e manter o Anexo III" : "aceitar o Anexo V"}. A comparação fica aqui para revisar quando quiser.`}
+        </span>
       </div>
     </section>
   );

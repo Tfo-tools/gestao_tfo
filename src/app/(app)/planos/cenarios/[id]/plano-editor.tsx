@@ -121,6 +121,7 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
         alternativo={rAlternativo}
         decisao={p.fator_r_decisao}
         simples={p.imposto.modo === "simples"}
+        pendente={sujo}
         onDecidir={(d) => mudar((x) => void (x.fator_r_decisao = d))}
       />
 

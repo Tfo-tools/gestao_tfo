@@ -1002,7 +1002,8 @@ export function simularPlano(
     let regime: MesPlano["regime"] = "fixo";
     if (p.imposto.modo === "simples") {
       if (rbt12 <= LIMITE_SIMPLES_ANUAL) {
-        const simples = calcularImpostoSimples(receita, rbt12, fatorR ?? 0);
+        // Sem receita nos 12 meses não há Fator R a medir (nem imposto): conta como Anexo III.
+        const simples = calcularImpostoSimples(receita, rbt12, fatorR ?? 1);
         aliquota = simples.aliquotaEfetiva;
         impostos = simples.impostoMensal;
         regime = simples.anexo === "III" ? "simples_iii" : "simples_v";
