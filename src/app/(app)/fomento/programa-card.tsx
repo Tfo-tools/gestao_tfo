@@ -8,7 +8,6 @@ import {
   atualizarValuationPrograma,
   confirmarValorAprovado,
   alterarValorProposto,
-  criarCenarioParaPrograma,
   criarParcela,
   criarReavaliacao,
   excluirParcela,
@@ -18,6 +17,7 @@ import {
 } from "./actions";
 import { calcularRetornoPrograma } from "@/lib/retorno-investidor";
 import { InfoTooltip } from "@/components/info-tooltip";
+import { RegrasProgramaSection, type PlanoDoPrograma } from "./regras-programa";
 
 type Parcela = {
   id: string;
@@ -42,6 +42,7 @@ type Programa = {
   valuation_post_money: number | null;
   data_aporte: string | null;
   data_assinatura_prevista: string | null;
+  regras?: unknown;
 };
 
 type Reavaliacao = {
@@ -74,10 +75,13 @@ const TIPO_LABEL: Record<string, string> = {
   emprestimo: "EMPRÉSTIMO",
 };
 const STATUS_LABEL: Record<string, string> = {
+  em_preparacao: "Preparando inscrição",
+  inscrito: "Inscrito",
   em_negociacao: "Em negociação",
   termo_assinado: "Termo assinado",
   aprovado: "Aprovado",
   encerrado: "Encerrado",
+  reprovado: "Não aprovado",
 };
 
 function formatBRL(v: number) {
@@ -93,12 +97,16 @@ export function ProgramaCard({
   cenarios,
   cenariosVinculados,
   reavaliacoes,
+  planosDoPrograma = [],
+  fasesMaturidade = [],
 }: {
   programa: Programa;
   parcelas: Parcela[];
   cenarios: Cenario[];
   cenariosVinculados: string[];
   reavaliacoes: Reavaliacao[];
+  planosDoPrograma?: PlanoDoPrograma[];
+  fasesMaturidade?: string[];
 }) {
   const [state, formAction, pending] = useActionState(
     criarParcela,
@@ -106,8 +114,6 @@ export function ProgramaCard({
   );
   const formRef = useRef<HTMLFormElement>(null);
   const [isPending, startTransition] = useTransition();
-  const [gerandoPlano, startGerarPlano] = useTransition();
-  const [erroPlano, setErroPlano] = useState<string | null>(null);
   const vinculadosSet = new Set(cenariosVinculados);
 
   return (
@@ -166,6 +172,8 @@ export function ProgramaCard({
           </button>
         </div>
       </div>
+
+      <RegrasProgramaSection programa={programa} planos={planosDoPrograma} fases={fasesMaturidade} />
 
       {programa.valor_total == null && programa.valor_proposto != null ? (
         <div className="mb-4 rounded-lg border border-dashed border-cream-deep bg-cream/30 p-3">
@@ -304,27 +312,11 @@ export function ProgramaCard({
       <div>
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center text-[11.5px] font-semibold text-text-muted">
-            Vinculado aos cenários
-            <InfoTooltip texto="Um cenário vinculado aqui entra na conta de captação total desse programa em Relatórios. 'Gerar plano de captação' cria um cenário novo automaticamente, clonando o Plano Base com as datas deslocadas pra começar quando o programa deve ser assinado." />
+            Cenários do modelo anterior vinculados
+            <InfoTooltip texto="Modelo anterior de cenários (usado em Relatórios). Os planos novos de cada programa são gerados em 'Regras do programa para o plano', acima." />
           </div>
-          <button
-            type="button"
-            disabled={gerandoPlano}
-            onClick={() =>
-              startGerarPlano(async () => {
-                setErroPlano(null);
-                const result = await criarCenarioParaPrograma(programa.id);
-                if (result.error) setErroPlano(result.error);
-              })
-            }
-            className="rounded-lg border border-primary-fill bg-primary-soft px-3 py-1.5 text-[11.5px] font-medium text-primary-deep disabled:opacity-60"
-          >
-            {gerandoPlano ? "Gerando…" : "+ Gerar plano de captação"}
-          </button>
+
         </div>
-        {erroPlano && (
-          <p className="mb-2 text-[11px] text-danger">{erroPlano}</p>
-        )}
         <div className="flex flex-wrap gap-2">
           {cenarios.map((c) => {
             const ativo = vinculadosSet.has(c.id);

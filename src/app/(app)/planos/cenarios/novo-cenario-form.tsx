@@ -5,7 +5,13 @@ import { criarPlano, type AcaoEstado } from "../actions";
 
 const inicial: AcaoEstado = { error: null };
 
-export function NovoPlanoForm({ planos }: { planos: { id: string; nome: string; is_base: boolean }[] }) {
+export function NovoPlanoForm({
+  planos,
+  captacoes = [],
+}: {
+  planos: { id: string; nome: string; is_base: boolean }[];
+  captacoes?: { id: string; nome: string }[];
+}) {
   const [aberto, setAberto] = useState(false);
   const [estado, acao, pendente] = useActionState(criarPlano, inicial);
 
@@ -41,6 +47,21 @@ export function NovoPlanoForm({ planos }: { planos: { id: string; nome: string; 
             ))}
           </select>
           <p className="mt-1 text-[11px] text-text-faint">As regras de custo são as mesmas para todos os planos; a versão copia só as premissas.</p>
+        </div>
+        <div>
+          <label className="mb-1.5 block text-[11.5px] font-medium text-text-muted">Associar a uma captação</label>
+          <select name="programa_id" className="input" defaultValue="">
+            <option value="">Nenhuma (só copiar)</option>
+            {captacoes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nome}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-[11px] text-text-faint">
+            Aplica as regras cadastradas em Captações: parcelas no caixa, conversão do mútuo, horizonte, linhas de evolução e crescimento
+            com o programa.
+          </p>
         </div>
         {estado.error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">{estado.error}</p>}
         <div className="flex gap-2">

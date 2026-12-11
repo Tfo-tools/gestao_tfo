@@ -7,9 +7,10 @@ import { brl, rotuloMesIso } from "../formato";
 
 export default async function CenariosPage() {
   const supabase = await createClient();
-  const [{ data: planos }, { regras, produto, tributos, programasAprovados, cambio }] = await Promise.all([
+  const [{ data: planos }, { regras, produto, tributos, programasAprovados, cambio }, { data: captacoes }] = await Promise.all([
     supabase.from("pm_planos").select("id, nome, descricao, is_base, premissas, updated_at").order("created_at"),
     carregarContextoPlano(supabase),
+    supabase.from("programas_investimento").select("id, nome").order("created_at"),
   ]);
 
   return (
@@ -39,7 +40,10 @@ export default async function CenariosPage() {
       </div>
 
       <div className="mb-6">
-        <NovoPlanoForm planos={(planos ?? []).map((p) => ({ id: p.id, nome: p.nome, is_base: p.is_base }))} />
+        <NovoPlanoForm
+          planos={(planos ?? []).map((p) => ({ id: p.id, nome: p.nome, is_base: p.is_base }))}
+          captacoes={captacoes ?? []}
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

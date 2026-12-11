@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { PREMISSAS_PADRAO, type Premissas, type ParametrosRegra, type ProdutoConfig } from "@/lib/plano-mestre";
+import { faltasParaGerar, normalizarRegras, premissasDoPrograma, type RegrasPrograma } from "@/lib/captacao";
 
 export type AcaoEstado = { error: string | null; ok?: boolean };
 
@@ -22,6 +23,16 @@ export async function criarPlano(_prev: AcaoEstado, formData: FormData): Promise
   if (origem) {
     const { data } = await supabase.from("pm_planos").select("premissas").eq("id", origem).single();
     if (data?.premissas) premissas = data.premissas as Premissas;
+  }
+  // Associado a uma captação: aplica as regras do programa (parcelas, conversão, horizonte, evolução, crescimento).
+  const programaId = String(formData.get("programa_id") || "") || null;
+  if (programaId) {
+    const { data: prog } = await supabase.from("programas_investimento").select("id, nome, tipo, regras").eq("id", programaId).single();
+    if (!prog) return { error: "Captação não encontrada." };
+    const regras = normalizarRegras(prog.regras as Partial<RegrasPrograma>, prog.tipo);
+    const faltas = faltasParaGerar(regras);
+    if (faltas.length) return { error: `Em Captações, preencha nas regras de ${prog.nome}: ${faltas.join(", ")}.` };
+    premissas = premissasDoPrograma(premissas, { id: prog.id, nome: prog.nome }, regras);
   }
   const { count } = await supabase.from("pm_planos").select("id", { count: "exact", head: true });
 

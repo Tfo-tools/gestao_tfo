@@ -497,16 +497,17 @@ export type FaseMaturidade = {
 /** Churn e crescimento por fase de maturidade. Desligado: vale renovacao_anual_pct e a curva geral. */
 export type Maturidade = { ativo: boolean; fases: FaseMaturidade[] };
 
-/** Churn anual por fase: faixas de churn de clientes B2B PME da Baita (2%, 1,5% e 1% ao mês,
- * convertidos para o ano) e teto de contrato anual da Winning Sales (7%). Limites por clientes:
- * premissa provisória da TFO, a confirmar. */
+/** Churn anual por fase: piso da faixa da matriz de benchmarks SaaS brasileiros por estágio
+ * (Abstartups, SaaSholic, Baita, Winning Sales) — 5%, 2,5%, 1% e 0,5% ao mês, convertidos para o ano
+ * e aplicados uma vez, no aniversário do contrato (decisão das sócias, 11/12/2026). Limites por
+ * clientes: premissa provisória da TFO, a confirmar. */
 export const MATURIDADE_PADRAO: Maturidade = {
   ativo: false,
   fases: [
-    { nome: "Validação", a_partir_clientes: 0, churn_renovacao: 0.215, crescimento_mes: null },
-    { nome: "Operação", a_partir_clientes: 20, churn_renovacao: 0.166, crescimento_mes: null },
+    { nome: "Validação", a_partir_clientes: 0, churn_renovacao: 0.46, crescimento_mes: null },
+    { nome: "Operação", a_partir_clientes: 20, churn_renovacao: 0.262, crescimento_mes: null },
     { nome: "Tração", a_partir_clientes: 60, churn_renovacao: 0.114, crescimento_mes: null },
-    { nome: "Escala", a_partir_clientes: 150, churn_renovacao: 0.07, crescimento_mes: null },
+    { nome: "Escala", a_partir_clientes: 150, churn_renovacao: 0.058, crescimento_mes: null },
   ],
 };
 

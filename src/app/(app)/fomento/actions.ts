@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { faltasParaGerar, normalizarRegras, premissasDoPrograma, type RegrasPrograma } from "@/lib/captacao";
 
 export type ActionState = { error: string | null; success?: boolean };
 
@@ -46,7 +47,7 @@ export async function criarPrograma(
     valor_contrapartida,
     data_assinatura_prevista,
     observacoes,
-    status: "em_negociacao",
+    status: "em_preparacao",
   });
 
   if (error) return { error: "Não foi possível criar o programa." };
@@ -497,4 +498,48 @@ export async function alternarVinculoCenario(
   }
   revalidatePath("/fomento");
   revalidatePath("/relatorios");
+}
+
+/** Regras do programa para o plano (instrumento, valores, desembolso, conversão, horizonte,
+ * crescimento com o programa, etapas e exigências). */
+export async function salvarRegrasPrograma(id: string, regras: RegrasPrograma): Promise<ActionState> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("programas_investimento").update({ regras, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) return { error: "Não foi possível salvar as regras do programa." };
+  revalidatePath("/fomento");
+  return { error: null, success: true };
+}
+
+/** Gera o plano do programa: copia o plano base e aplica as regras do programa (parcelas no caixa,
+ * conversão do mútuo, horizonte, linhas de evolução e crescimento com o programa). */
+export async function gerarPlanoDoPrograma(id: string): Promise<{ error: string | null; planoId?: string }> {
+  const supabase = await createClient();
+  const { data: programa } = await supabase.from("programas_investimento").select("id, nome, tipo, regras").eq("id", id).single();
+  if (!programa) return { error: "Programa não encontrado." };
+  const regras = normalizarRegras(programa.regras as Partial<RegrasPrograma>, programa.tipo);
+  const faltas = faltasParaGerar(regras);
+  if (faltas.length) return { error: `Preencha nas regras do programa: ${faltas.join(", ")}.` };
+  const { data: base } = await supabase.from("pm_planos").select("id, premissas").eq("is_base", true).maybeSingle();
+  if (!base) return { error: "Nenhum plano marcado como base em Planos > Cenários." };
+  const premissas = premissasDoPrograma(base.premissas, { id: programa.id, nome: programa.nome }, regras);
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const valor = (regras.valor_planejado ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+  const { data: novo, error } = await supabase
+    .from("pm_planos")
+    .insert({
+      nome: `${programa.nome} — ${valor}`,
+      descricao: `Gerado do plano base com as regras de ${programa.nome} (Captações).`,
+      premissas,
+      plano_origem_id: base.id,
+      is_base: false,
+      created_by: user?.id ?? null,
+    })
+    .select("id")
+    .single();
+  if (error || !novo) return { error: "Não foi possível criar o plano." };
+  revalidatePath("/planos", "layout");
+  revalidatePath("/fomento");
+  return { error: null, planoId: novo.id };
 }

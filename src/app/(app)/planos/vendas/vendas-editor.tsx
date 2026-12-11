@@ -330,9 +330,10 @@ export function VendasEditor({ id, premissasIniciais, regras, produto, tributos,
               </button>
             </div>
             <p className="mt-2 text-[11px] text-text-faint">
-              Churn: faixas de churn de clientes B2B para PME da Baita Aceleradora (2%, 1,5% e 1% ao mês, convertidos para o ano) e teto
-              de churn anual em contrato anual da Winning Sales (7%). Limites por número de clientes: premissa provisória da TFO, a
-              confirmar. Crescimento por fase: lacuna até a tabela do relatório &quot;Desempenho Operacional e Métricas Críticas&quot;.
+              Churn: piso da faixa da matriz de benchmarks SaaS brasileiros por estágio (5%, 2,5%, 1% e 0,5% ao mês), convertido para o
+              ano e aplicado só no aniversário do contrato. Crescimento por fase vazio = curva geral; a mesma matriz dá as faixas
+              (Validação 5–10%, Operação 10–20%, Tração 5–15%, Escala 3–8% ao mês). Limites por número de clientes: premissa provisória
+              da TFO, a confirmar.
             </p>
           </>
         )}
