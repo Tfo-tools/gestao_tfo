@@ -33,7 +33,8 @@ export type Direcionador =
   | "vendas_consultoria"
   | "vendas_diretas"
   | "receita_produto"
-  | "receita_liquida";
+  | "receita_liquida"
+  | "receita_mensalidade_ano1";
 
 export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$" | "un" | "h" }[] = [
   { value: "receita", label: "Receita total do mês", unidade: "R$" },
@@ -51,6 +52,7 @@ export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$"
   { value: "vendas_diretas", label: "Vendas diretas de assinatura no mês", unidade: "un" },
   { value: "receita_produto", label: "Receita do produto (mensalidades + implementações)", unidade: "R$" },
   { value: "receita_liquida", label: "Receita líquida do mês (receita − impostos)", unidade: "R$" },
+  { value: "receita_mensalidade_ano1", label: "Mensalidades do 1º ano de contrato (comissão de venda)", unidade: "R$" },
 ];
 
 export type Comportamento =
@@ -826,6 +828,8 @@ export type MesPlano = {
   aporteSocias: number;
   /** Reserva mínima do mês (meses de custo fixo). */
   reservaCaixa: number;
+  /** Consultorias em andamento (vendas com consultoria ainda em implantação, sem os testes). */
+  consultoriasAndamento: number;
 };
 
 export type Diluicao = {
@@ -1072,6 +1076,8 @@ export function simularPlano(
     let receitaConsultoria = 0;
     let receitaMensalidade = 0;
     let receitaImplantacao = 0;
+    let receitaMensalidadeAno1 = 0;
+    let consultoriasAndamento = 0;
     let vendasNovas = 0;
     let carteira = 0;
     let mrrContratado = 0;
@@ -1108,7 +1114,10 @@ export function simularPlano(
         const pagante = c.teste ? p.testes_pagam_consultoria_pct : 1;
         receitaConsultoria += horasMes * valorHora * pagante * c.quantidade;
         if (c.teste) clientesTeste += c.quantidade;
-        else clientesImplantacao += c.quantidade;
+        else {
+          clientesImplantacao += c.quantidade;
+          consultoriasAndamento += c.quantidade;
+        }
         continue;
       }
 
@@ -1122,6 +1131,7 @@ export function simularPlano(
       }
       clientesAtivos += ativos;
       receitaMensalidade += ativos * mensalidadeDe(c.porte) * reaj;
+      if (mesesDeContrato < 12 && !c.teste) receitaMensalidadeAno1 += ativos * mensalidadeDe(c.porte) * reaj;
     }
 
     const receita = receitaConsultoria + receitaImplantacao + receitaMensalidade;
@@ -1145,6 +1155,7 @@ export function simularPlano(
       vendas_diretas: vendasDiretasMes,
       receita_produto: receitaMensalidade + receitaImplantacao,
       receita_liquida: receita * (1 - aliquotaReferencia),
+      receita_mensalidade_ano1: receitaMensalidadeAno1,
     };
     d.equipe_vendas = p.socias_vendas + regrasEquipeVendas.reduce((s, r) => s + pessoasDaRegra(r, mes, d), 0);
 
@@ -1302,6 +1313,7 @@ export function simularPlano(
       complementoFatorR,
       aporteSocias,
       reservaCaixa,
+      consultoriasAndamento,
     });
     carteiraAnterior = carteira;
     mrrContratadoAnterior = mrrContratado;
