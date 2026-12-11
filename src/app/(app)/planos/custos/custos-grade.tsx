@@ -60,7 +60,12 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
   // Viagem das feiras: a regra mora em 2.1.8, mas a passagem e a hospedagem aparecem nas contas delas.
   const viagensDaConta = (codigo: string) =>
     codigo === CONTA_LOCOMOCAO || codigo === CONTA_HOSPEDAGEM ? visiveis.filter((x) => x.comportamento === "eventos") : [];
-  const complemento = (codigo: string) => (codigo === "2.3.1" ? (m: (typeof r.meses)[number]) => m.complementoFatorR : null);
+  const complemento = (codigo: string) =>
+    codigo === "2.3.1"
+      ? (m: (typeof r.meses)[number]) => m.complementoFatorR
+      : codigo === "2.1.5.3"
+        ? (m: (typeof r.meses)[number]) => m.repasseParceiros
+        : null;
 
   const valorRegra = (id: string) => (c: (typeof colunas)[number]) => somaCol(c, (m) => m.porRegra[id] ?? 0);
   const valorConta = (codigo: string) => (c: (typeof colunas)[number]) =>
@@ -215,10 +220,18 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
                                   <td />
                                 </tr>
                               ))}
-                              {comp && r.meses.some((m) => m.complementoFatorR > 0) && (
+                              {comp && r.meses.some((m) => comp(m) > 0) && (
                                 <tr className="border-t border-border-soft text-text-muted">
                                   <td className="sticky left-0 z-10 bg-surface py-1.5 pr-4" style={{ paddingLeft: 48 }}>
-                                    Complemento do pró-labore para o Fator R <span className="text-[10.5px]">(decidido no cenário)</span>
+                                    {c.codigo === "2.3.1" ? (
+                                      <>
+                                        Complemento do pró-labore para o Fator R <span className="text-[10.5px]">(decidido no cenário)</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        Repasse do projeto acompanhado (1/3 da consultoria) <span className="text-[10.5px]">(canal de consultores, em Vendas)</span>
+                                      </>
+                                    )}
                                   </td>
                                   {celulas((col) => somaCol(col, comp))}
                                   <td />

@@ -281,6 +281,56 @@ export function VendasEditor({ id, premissasIniciais, regras, produto, tributos,
       )}
 
       <Secao
+        titulo="Consultores licenciados"
+        ajuda="Toda assinatura direta é vendida e implantada por um consultor licenciado. A consultoria dele não é receita da TFO: a TFO recebe a taxa de franquia, o royalty sobre a consultoria dele, a implantação e a mensalidade, e paga a comissão sobre a mensalidade (2.1.5.3)."
+      >
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px]">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={p.canal.ativo} onChange={(e) => mudar((d) => void (d.canal.ativo = e.target.checked))} />
+            assinatura direta só pelo consultor
+          </label>
+          {p.canal.ativo && (
+            <>
+              <label className="flex items-center gap-2">
+                Taxa de franquia
+                <CampoNumero valor={p.canal.taxa_franquia} onChange={(v) => mudar((d) => void (d.canal.taxa_franquia = v))} prefixo="R$" largura="w-24" />
+                em
+                <CampoNumero valor={p.canal.parcelas_taxa} onChange={(v) => mudar((d) => void (d.canal.parcelas_taxa = Math.max(1, v)))} largura="w-12" />
+                parcela(s)
+              </label>
+              <label className="flex items-center gap-2">
+                Royalty sobre a consultoria dele
+                <CampoPct valor={p.canal.royalty_pct} onChange={(v) => mudar((d) => void (d.canal.royalty_pct = v))} />
+              </label>
+              <label className="flex items-center gap-2">
+                Cada consultor atende
+                <CampoNumero valor={p.canal.consultorias_por_consultor} onChange={(v) => mudar((d) => void (d.canal.consultorias_por_consultor = Math.max(1, v)))} largura="w-12" />
+                consultorias ao mesmo tempo
+              </label>
+              <label className="flex items-center gap-2">
+                Entra
+                <CampoNumero valor={p.canal.antecedencia_meses} onChange={(v) => mudar((d) => void (d.canal.antecedencia_meses = Math.max(0, v)))} largura="w-12" />
+                meses antes de ser preciso
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={p.canal.repasse_projeto_compartilhado}
+                  onChange={(e) => mudar((d) => void (d.canal.repasse_projeto_compartilhado = e.target.checked))}
+                />
+                no projeto acompanhado, o consultor recebe 1/3 da consultoria (sem a implantação)
+              </label>
+            </>
+          )}
+        </div>
+        <p className="mt-2 text-[11px] text-text-faint">
+          Entrada = contrato e taxa; depois 15 dias de treinamento e 3 meses acompanhando um projeto da TFO; só então ele atende sozinho. Um novo
+          consultor entra quando as consultorias dos atuais passam da capacidade deles. A consultoria do consultor usa o mesmo valor-hora da
+          TFO, sem a implantação, que o cliente paga à TFO.
+        </p>
+      </Secao>
+
+      <Secao
         titulo="Fases e vendas"
         ajuda={
           modoMrr

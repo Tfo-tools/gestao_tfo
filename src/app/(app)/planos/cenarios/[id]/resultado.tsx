@@ -45,9 +45,10 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
       tipo: "subtotal",
       filhos: [
         { rotulo: "Consultoria", valor: s((m) => m.receitaConsultoria) },
-        { rotulo: "Implementação (assinatura direta)", valor: s((m) => m.receitaImplantacao) },
+        { rotulo: "Implantação (assinatura direta / clientes dos consultores)", valor: s((m) => m.receitaImplantacao) },
         { rotulo: "Mensalidades", valor: s((m) => m.receitaMensalidade) },
-        { rotulo: "Taxa de licenciamento e royalties dos consultores [lacuna]", valor: () => "—" },
+        { rotulo: "Royalties dos consultores (10% da consultoria deles)", valor: s((m) => m.receitaRoyalties) },
+        { rotulo: "Taxas de franquia dos consultores", valor: s((m) => m.receitaFranquias) },
       ],
     },
     { rotulo: "(−) Impostos sobre a receita", valor: neg((m) => m.impostos) },
@@ -109,6 +110,9 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
     { rotulo: "Clientes pagando mensalidade (fim)", valor: (c) => num(ultimoCol(c, (m) => m.clientesAtivos)) },
     { rotulo: "Horas de consultoria", valor: (c) => num(somaCol(c, (m) => m.horasConsultoria)) },
     { rotulo: "Consultorias em andamento (máximo no período)", valor: (c) => num(Math.max(...c.meses.map((m) => m.consultoriasAndamento))) },
+    { rotulo: "Consultorias dos consultores em andamento (máximo)", valor: (c) => num(Math.max(...c.meses.map((m) => m.consultoriasParceiros))) },
+    { rotulo: "Consultores licenciados (fim)", valor: (c) => num(ultimoCol(c, (m) => m.consultoresAtivos)) },
+    { rotulo: "Consultores que entram", valor: (c) => num(somaCol(c, (m) => m.consultoresNovos)) },
     { rotulo: "Regime de imposto (fim)", valor: (c) => REGIME[ultimoCol(c, (m) => m.regime)] },
     {
       rotulo: "Fator R (folha ÷ receita, 12 meses)",

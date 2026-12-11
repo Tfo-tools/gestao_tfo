@@ -34,7 +34,8 @@ export type Direcionador =
   | "vendas_diretas"
   | "receita_produto"
   | "receita_liquida"
-  | "receita_mensalidade_ano1";
+  | "receita_mensalidade_ano1"
+  | "receita_mensalidade_parceiros";
 
 export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$" | "un" | "h" }[] = [
   { value: "receita", label: "Receita total do mês", unidade: "R$" },
@@ -53,6 +54,7 @@ export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$"
   { value: "receita_produto", label: "Receita do produto (mensalidades + implementações)", unidade: "R$" },
   { value: "receita_liquida", label: "Receita líquida do mês (receita − impostos)", unidade: "R$" },
   { value: "receita_mensalidade_ano1", label: "Mensalidades do 1º ano de contrato (comissão de venda)", unidade: "R$" },
+  { value: "receita_mensalidade_parceiros", label: "Mensalidades dos clientes dos consultores licenciados", unidade: "R$" },
 ];
 
 export type Comportamento =
@@ -416,6 +418,8 @@ export type Premissas = {
   consultoria: ConsultoriaPremissas;
   /** Assinatura vendida sem consultoria: implementação cobrada à parte. */
   assinatura_direta: AssinaturaDireta;
+  /** Consultores licenciados: toda assinatura direta é vendida e implantada por um consultor. */
+  canal: CanalConsultores;
   /** Sócias que vendem sem equipe (contam como usuárias de CRM). */
   socias_vendas: number;
   /** Receita média mensal do ano anterior ao início do plano (para regras com revisão anual). */
@@ -441,6 +445,19 @@ export type ConsultoriaPremissas = {
   crescimento_inicial_ano: number; // % ao ano no começo (0.15)
   crescimento_final_ano: number; // % ao ano na receita de virada (0.038 = mercado brasileiro)
   capacidade_simultanea: number; // consultorias em implantação ao mesmo tempo (sócias)
+};
+
+export type CanalConsultores = {
+  ativo: boolean;
+  taxa_franquia: number; // R$ por consultor que entra
+  parcelas_taxa: number; // 2 = metade na assinatura, metade no mês seguinte
+  /** Meses entre a entrada do consultor (contrato e taxa) e a primeira consultoria dele sozinho:
+   * treinamento de 15 dias + 3 meses acompanhando um projeto da TFO. */
+  antecedencia_meses: number;
+  royalty_pct: number; // sobre a consultoria que o consultor vende (sem a implantação)
+  consultorias_por_consultor: number; // consultorias simultâneas que cada consultor atende
+  /** No projeto acompanhado, o consultor recebe 1/3 da consultoria (sem a implantação). */
+  repasse_projeto_compartilhado: boolean;
 };
 
 export type AssinaturaDireta = {
@@ -503,6 +520,15 @@ export const PREMISSAS_PADRAO: Premissas = {
     capacidade_simultanea: 8,
   },
   assinatura_direta: { preco_implantacao: 10000, parcelas: 3 },
+  canal: {
+    ativo: false,
+    taxa_franquia: 15000,
+    parcelas_taxa: 2,
+    antecedencia_meses: 4,
+    royalty_pct: 0.1,
+    consultorias_por_consultor: 4,
+    repasse_projeto_compartilhado: true,
+  },
 };
 
 /** Completa premissas salvas com os padrões (campos novos não quebram planos antigos). */
@@ -523,6 +549,7 @@ export function normalizarPremissas(p: Partial<Premissas> | null | undefined): P
     crescimento: { ...base.crescimento, ...(p.crescimento ?? {}) },
     consultoria: { ...base.consultoria, ...(p.consultoria ?? {}) },
     assinatura_direta: { ...base.assinatura_direta, ...(p.assinatura_direta ?? {}) },
+    canal: { ...base.canal, ...(p.canal ?? {}) },
     indices: p.indices ? { ...FOCUS_07_12_2026, ...p.indices } : null,
   };
 }
@@ -830,6 +857,13 @@ export type MesPlano = {
   reservaCaixa: number;
   /** Consultorias em andamento (vendas com consultoria ainda em implantação, sem os testes). */
   consultoriasAndamento: number;
+  /** Canal de consultores licenciados. */
+  consultoriasParceiros: number; // consultorias dos consultores em andamento
+  consultoresAtivos: number;
+  consultoresNovos: number;
+  receitaRoyalties: number;
+  receitaFranquias: number;
+  repasseParceiros: number; // 1/3 do projeto acompanhado
 };
 
 export type Diluicao = {
@@ -908,6 +942,22 @@ function carteiraDaCoorte(c: Coorte, i: number, duracao: number, p: Premissas): 
   return qtdBase * Math.pow(p.renovacao_anual_pct, renovacoes);
 }
 
+/** Mês de entrada de cada consultor: o n-ésimo é preciso quando as consultorias dos consultores passam
+ * de (n−1) × capacidade; entra `antecedencia_meses` antes (mínimo: início do plano). */
+export function agendaConsultores(meses: MesPlano[], canal: CanalConsultores): number[] {
+  const cap = Math.max(1, canal.consultorias_por_consultor);
+  const entradas: number[] = [];
+  let precisa = 0;
+  meses.forEach((m, i) => {
+    const n = m.consultoriasParceiros > 1e-9 ? Math.ceil(m.consultoriasParceiros / cap - 1e-9) : 0;
+    while (precisa < n) {
+      precisa++;
+      entradas.push(Math.max(0, i - Math.max(0, canal.antecedencia_meses)));
+    }
+  });
+  return entradas;
+}
+
 /** Contexto das regras para um plano (para calcular uma linha fora da simulação, ex.: por pessoa). */
 export function contextoRegras(
   premissas: Partial<Premissas>,
@@ -929,8 +979,16 @@ export function simularPlano(
   tributos: ParametrosTributarios = PARAMETROS_TRIBUTARIOS_PADRAO,
   programasAprovados: ProgramaExecucao[] = [],
   cambio: { spreadPorMeio: Record<string, number>; spreadMedio: number | null } = { spreadPorMeio: {}, spreadMedio: null },
+  entradasConsultores?: number[],
 ): ResultadoPlano {
   const p = normalizarPremissas(premissasEntrada);
+  // Canal de consultores: primeiro simula para saber quando as consultorias deles começam; cada
+  // consultor entra `antecedencia_meses` antes de ser preciso (contrato, treinamento, projeto acompanhado).
+  if (p.canal.ativo && !entradasConsultores) {
+    const previa = simularPlano(p, todasRegras, tributos, programasAprovados, cambio, []);
+    return simularPlano(p, todasRegras, tributos, programasAprovados, cambio, agendaConsultores(previa.meses, p.canal));
+  }
+  const entradas = entradasConsultores ?? [];
   const ctx = contextoRegras(p, cambio);
   // Preço de cada contrato: tabela reajustada em janeiro (o que vale na venda) × reajustes nos
   // aniversários do contrato. No modo "fixo", o % anual vale para todos a partir do início do plano.
@@ -949,7 +1007,7 @@ export function simularPlano(
     }),
   );
   const duracaoDe = (c: Coorte) =>
-    c.teste ? Math.max(1, p.meses_teste) : c.direta ? 1 : (portesInfo.get(c.porte)?.duracao ?? 1);
+    c.teste ? Math.max(1, p.meses_teste) : c.direta && !p.canal.ativo ? 1 : (portesInfo.get(c.porte)?.duracao ?? 1);
   const consultoriaSeparada = p.crescimento.modo === "mrr" && p.consultoria.ativa;
   let sobraConsultoria = 0;
   let ritmoConsultoria = 0; // vendas de consultoria/mês (sem arredondar), cresce pela taxa anual
@@ -1078,6 +1136,9 @@ export function simularPlano(
     let receitaImplantacao = 0;
     let receitaMensalidadeAno1 = 0;
     let consultoriasAndamento = 0;
+    let consultoriasParceiros = 0;
+    let receitaRoyalties = 0;
+    let receitaMensalidadeParceiros = 0;
     let vendasNovas = 0;
     let carteira = 0;
     let mrrContratado = 0;
@@ -1101,6 +1162,13 @@ export function simularPlano(
         if (k < parcelas) receitaImplantacao += (p.assinatura_direta.preco_implantacao * reaj * c.quantidade) / parcelas;
         if (k < duracao) {
           clientesImplantacao += c.quantidade;
+          if (p.canal.ativo) {
+            // Consultoria do consultor: não é receita da TFO; a TFO recebe o royalty sobre ela (sem a implantação).
+            consultoriasParceiros += c.quantidade;
+            const horasMes = Math.min(p.horas.horas_mes, info.horas - k * p.horas.horas_mes);
+            const consultoriaMes = horasMes * p.valor_hora_consultoria * reaj - (p.assinatura_direta.preco_implantacao * reaj) / duracao;
+            receitaRoyalties += Math.max(0, consultoriaMes) * p.canal.royalty_pct * c.quantidade;
+          }
           continue;
         }
       }
@@ -1132,9 +1200,29 @@ export function simularPlano(
       clientesAtivos += ativos;
       receitaMensalidade += ativos * mensalidadeDe(c.porte) * reaj;
       if (mesesDeContrato < 12 && !c.teste) receitaMensalidadeAno1 += ativos * mensalidadeDe(c.porte) * reaj;
+      if (c.direta && p.canal.ativo) receitaMensalidadeParceiros += ativos * mensalidadeDe(c.porte) * reaj;
     }
 
-    const receita = receitaConsultoria + receitaImplantacao + receitaMensalidade;
+    // Consultores: taxa de franquia na entrada (em parcelas) e repasse de 1/3 do projeto acompanhado.
+    let receitaFranquias = 0;
+    let repasseParceiros = 0;
+    let consultoresNovos = 0;
+    let consultoresAtivos = 0;
+    if (p.canal.ativo) {
+      const parcTaxa = Math.max(1, p.canal.parcelas_taxa);
+      const fp = fatorPreco(i, i);
+      const base = p.portes[0] ? horasDoPorte(p.portes[0], p.horas) * p.valor_hora_consultoria : 0;
+      const repasseTotal = Math.max(0, base - p.assinatura_direta.preco_implantacao) / 3;
+      for (const e of entradas) {
+        if (e === i) consultoresNovos++;
+        if (e <= i) consultoresAtivos++;
+        if (i >= e && i < e + parcTaxa) receitaFranquias += (p.canal.taxa_franquia * fp) / parcTaxa;
+        // Projeto acompanhado: começa depois dos 15 dias de treinamento e dura 3 meses.
+        if (p.canal.repasse_projeto_compartilhado && i > e && i <= e + 3) repasseParceiros += (repasseTotal * fp) / 3;
+      }
+    }
+
+    const receita = receitaConsultoria + receitaImplantacao + receitaMensalidade + receitaRoyalties + receitaFranquias;
     const [ano] = mes.split("-").map(Number);
     const doAnoAnterior = meses.filter((m) => Number(m.mes.slice(0, 4)) === ano - 1);
     const d: Direcionadores = {
@@ -1156,6 +1244,7 @@ export function simularPlano(
       receita_produto: receitaMensalidade + receitaImplantacao,
       receita_liquida: receita * (1 - aliquotaReferencia),
       receita_mensalidade_ano1: receitaMensalidadeAno1,
+      receita_mensalidade_parceiros: receitaMensalidadeParceiros,
     };
     d.equipe_vendas = p.socias_vendas + regrasEquipeVendas.reduce((s, r) => s + pessoasDaRegra(r, mes, d), 0);
 
@@ -1230,6 +1319,10 @@ export function simularPlano(
       if (sub) custosProgramasPor[prog.nome] = (custosProgramasPor[prog.nome] ?? 0) + sub;
       if (contra) contrapartidaPor[prog.nome] = (contrapartidaPor[prog.nome] ?? 0) + contra;
       custosProgramas += sub + contra;
+    }
+    if (repasseParceiros > 0) {
+      porRegra.__repasse_parceiros = repasseParceiros;
+      custos.sm += repasseParceiros;
     }
     const custoTotal = Object.values(custos).reduce((s, x) => s + x, 0);
 
@@ -1314,6 +1407,12 @@ export function simularPlano(
       aporteSocias,
       reservaCaixa,
       consultoriasAndamento,
+      consultoriasParceiros,
+      consultoresAtivos,
+      consultoresNovos,
+      receitaRoyalties,
+      receitaFranquias,
+      repasseParceiros,
     });
     carteiraAnterior = carteira;
     mrrContratadoAnterior = mrrContratado;
