@@ -186,10 +186,14 @@ export function PlanoEditor({
             Horizonte
             <CampoNumero valor={p.horizonte_meses} onChange={(v) => mudar((d) => void (d.horizonte_meses = v))} largura="w-14" sufixo="meses" />
           </label>
-          <label className="flex items-center gap-2">
-            Renovam no aniversário do contrato (anual)
-            <CampoPct valor={p.renovacao_anual_pct} onChange={(v) => mudar((d) => void (d.renovacao_anual_pct = v))} />
-          </label>
+          {p.maturidade?.ativo ? (
+            <span className="text-text-muted">Renovação no aniversário: pelas fases de maturidade (Plano de vendas)</span>
+          ) : (
+            <label className="flex items-center gap-2">
+              Renovam no aniversário do contrato (anual)
+              <CampoPct valor={p.renovacao_anual_pct} onChange={(v) => mudar((d) => void (d.renovacao_anual_pct = v))} />
+            </label>
+          )}
           {p.reajuste_precos !== "ipca" && (
             <label className="flex items-center gap-2">
               Reajuste anual dos preços

@@ -406,6 +406,8 @@ export type Premissas = {
   testes_pagam_consultoria_pct: number; // 0 = consultoria dos testes é gratuita
   fases: Fase[];
   renovacao_anual_pct: number; // fração que renova no aniversário do contrato (0.85)
+  /** Churn e crescimento por fase de maturidade (pelo número de clientes). */
+  maturidade: Maturidade;
   reajuste_anual_pct: number; // preços (consultoria e mensalidade)
   imposto: { modo: "fixo" | "simples"; aliquota: number };
   incluir_evolucao: boolean;
@@ -484,6 +486,39 @@ export type Crescimento = {
   receita_virada: number; // receita dos últimos 12 meses em que o % chega ao final (R$ 4,8 mi)
 };
 
+/** Fase de maturidade da empresa, definida pelo número de clientes pagando (critério TFO). */
+export type FaseMaturidade = {
+  nome: string;
+  a_partir_clientes: number; // clientes pagando mensalidade no mês anterior
+  churn_renovacao: number; // fração que NÃO renova no aniversário do contrato (0.215)
+  crescimento_mes: number | null; // % ao mês sobre a carteira; null = usa a curva geral
+};
+
+/** Churn e crescimento por fase de maturidade. Desligado: vale renovacao_anual_pct e a curva geral. */
+export type Maturidade = { ativo: boolean; fases: FaseMaturidade[] };
+
+/** Churn anual por fase: faixas de churn de clientes B2B PME da Baita (2%, 1,5% e 1% ao mês,
+ * convertidos para o ano) e teto de contrato anual da Winning Sales (7%). Limites por clientes:
+ * premissa provisória da TFO, a confirmar. */
+export const MATURIDADE_PADRAO: Maturidade = {
+  ativo: false,
+  fases: [
+    { nome: "Validação", a_partir_clientes: 0, churn_renovacao: 0.215, crescimento_mes: null },
+    { nome: "Operação", a_partir_clientes: 20, churn_renovacao: 0.166, crescimento_mes: null },
+    { nome: "Tração", a_partir_clientes: 60, churn_renovacao: 0.114, crescimento_mes: null },
+    { nome: "Escala", a_partir_clientes: 150, churn_renovacao: 0.07, crescimento_mes: null },
+  ],
+};
+
+/** Fase de maturidade para um número de clientes (a última cujo limite já foi alcançado). */
+export function faseMaturidade(m: Maturidade, clientes: number): FaseMaturidade | null {
+  if (!m.ativo || !m.fases.length) return null;
+  const ordenadas = [...m.fases].sort((a, b) => a.a_partir_clientes - b.a_partir_clientes);
+  let atual = ordenadas[0];
+  for (const f of ordenadas) if (clientes + 1e-9 >= f.a_partir_clientes) atual = f;
+  return atual;
+}
+
 export const PREMISSAS_PADRAO: Premissas = {
   inicio: "2027-01",
   horizonte_meses: 36,
@@ -509,6 +544,7 @@ export const PREMISSAS_PADRAO: Premissas = {
     { nome: "Go-to-market", inicio: "2028-07", vendas_mes: 3, crescimento_pct: 0.04, mix: { base: 30, medio: 50, grande: 20 } },
   ],
   renovacao_anual_pct: 0.85,
+  maturidade: MATURIDADE_PADRAO,
   reajuste_anual_pct: 0.05,
   imposto: { modo: "fixo", aliquota: 0.08 },
   incluir_evolucao: false,
@@ -565,6 +601,10 @@ export function normalizarPremissas(p: Partial<Premissas> | null | undefined): P
     programas: p.programas ?? [],
     rodada: { ...base.rodada, ...(p.rodada ?? {}) },
     crescimento: { ...base.crescimento, ...(p.crescimento ?? {}) },
+    maturidade: {
+      ativo: p.maturidade?.ativo ?? base.maturidade.ativo,
+      fases: (p.maturidade?.fases ?? base.maturidade.fases).map((f) => ({ ...f, crescimento_mes: f.crescimento_mes ?? null })),
+    },
     consultoria: { ...base.consultoria, ...(p.consultoria ?? {}) },
     assinatura_direta: { ...base.assinatura_direta, ...(p.assinatura_direta ?? {}) },
     canal: { ...base.canal, ...(p.canal ?? {}) },
@@ -886,6 +926,8 @@ export type MesPlano = {
   comissaoParceiros: number; // comissão escalonada sobre a mensalidade dos clientes dos consultores
   clientesParceiros: number;
   closerAtivo: boolean;
+  faseMaturidade: string | null; // fase de maturidade do mês (null = desligado)
+  churnRenovacao: number; // % que não renova nos aniversários deste mês
 };
 
 export type Diluicao = {
@@ -955,13 +997,21 @@ export function taxaDeCrescimento(c: Crescimento, receita12: number): number {
 }
 
 /** Clientes contratados de uma coorte num mês (em implantação + pagando), já com renovações. */
-function carteiraDaCoorte(c: Coorte, i: number, duracao: number, p: Premissas): number {
+function carteiraDaCoorte(c: Coorte, i: number, duracao: number, p: Premissas, renov: (mes: number) => number): number {
   const k = i - c.inicio;
   if (k < 0) return 0;
   const qtdBase = c.teste ? c.quantidade * p.conversao_testes_pct : c.quantidade;
   if (k < duracao) return qtdBase;
   const renovacoes = Math.floor((k - duracao) / 12);
-  return qtdBase * Math.pow(p.renovacao_anual_pct, renovacoes);
+  return qtdBase * sobrevivencia(c.inicio + duracao, renovacoes, renov);
+}
+
+/** Fração que segue ativa depois de `renovacoes` aniversários; cada aniversário usa a renovação
+ * vigente no mês dele (a fase de maturidade da empresa naquele mês). */
+function sobrevivencia(inicioContrato: number, renovacoes: number, renov: (mes: number) => number): number {
+  let s = 1;
+  for (let r = 1; r <= renovacoes; r++) s *= renov(inicioContrato + 12 * r);
+  return s;
 }
 
 /** Mês de entrada de cada consultor: o n-ésimo é preciso quando as consultorias dos consultores passam
@@ -1082,11 +1132,17 @@ export function simularPlano(
   let sobra = 0;
   let carteiraAnterior = 0;
   let mrrContratadoAnterior = 0;
+  // Renovação vigente em cada mês: pela fase de maturidade (clientes pagando no mês anterior) ou a geral.
+  const renovacaoMes: number[] = [];
+  const renov = (m: number) => renovacaoMes[m] ?? p.renovacao_anual_pct;
+  let clientesAtivosAnterior = 0;
 
   for (let i = 0; i < n; i++) {
     const mes = mesDoIndex(p.inicio, i);
     const fase = faseNoMes(p.fases, p.inicio, i);
     const receita12Anterior = historico.slice(-12).reduce((s, h) => s + h.receita, 0);
+    const faseMat = faseMaturidade(p.maturidade, clientesAtivosAnterior);
+    renovacaoMes[i] = faseMat ? Math.max(0, Math.min(1, 1 - faseMat.churn_renovacao)) : p.renovacao_anual_pct;
 
     // Vendas do mês
     let taxa = 0;
@@ -1125,8 +1181,8 @@ export function simularPlano(
       // Produto: a carteira de assinaturas cresce pelo % do SaaS; o que a consultoria não cobre
       // vira venda direta de assinatura.
       if (fase && fase.vendas_mes > 0) {
-        taxa = taxaDeCrescimento(p.crescimento, receita12Anterior);
-        const carteiraAntes = coortes.reduce((s, c) => s + carteiraDaCoorte(c, i, duracaoDe(c), p), 0);
+        taxa = faseMat?.crescimento_mes ?? taxaDeCrescimento(p.crescimento, receita12Anterior);
+        const carteiraAntes = coortes.reduce((s, c) => s + carteiraDaCoorte(c, i, duracaoDe(c), p, renov), 0);
         const necessario = carteiraAnterior * (1 + taxa) + sobra - carteiraAntes;
         let vendas = Math.floor(Math.max(0, necessario) + 1e-9);
         sobra = Math.max(0, necessario - vendas);
@@ -1174,7 +1230,7 @@ export function simularPlano(
       if (k < 0) continue;
       if (k === 0 && !c.teste) vendasNovas += c.quantidade;
       const duracao = duracaoDe(c);
-      const naCarteira = carteiraDaCoorte(c, i, duracao, p);
+      const naCarteira = carteiraDaCoorte(c, i, duracao, p, renov);
       const reaj = fatorPreco(c.inicio, i);
       carteira += naCarteira;
       mrrContratado += naCarteira * info.porte.mensalidade * reaj;
@@ -1217,9 +1273,9 @@ export function simularPlano(
       const qtdBase = c.teste ? c.quantidade * p.conversao_testes_pct : c.quantidade;
       const mesesDeContrato = k - duracao;
       const renovacoes = Math.floor(mesesDeContrato / 12);
-      const ativos = qtdBase * Math.pow(p.renovacao_anual_pct, renovacoes);
+      const ativos = qtdBase * sobrevivencia(c.inicio + duracao, renovacoes, renov);
       if (renovacoes > 0 && mesesDeContrato % 12 === 0) {
-        saidas += qtdBase * Math.pow(p.renovacao_anual_pct, renovacoes - 1) - ativos;
+        saidas += qtdBase * sobrevivencia(c.inicio + duracao, renovacoes - 1, renov) - ativos;
       }
       clientesAtivos += ativos;
       receitaMensalidade += ativos * mensalidadeDe(c.porte) * reaj;
@@ -1458,9 +1514,12 @@ export function simularPlano(
       comissaoParceiros,
       clientesParceiros,
       closerAtivo,
+      faseMaturidade: faseMat?.nome ?? null,
+      churnRenovacao: 1 - renovacaoMes[i],
     });
     carteiraAnterior = carteira;
     mrrContratadoAnterior = mrrContratado;
+    clientesAtivosAnterior = clientesAtivos;
   }
 
   let valeCaixa = Math.min(p.caixa_inicial, ...meses.map((m) => m.caixaSemProgramas));
@@ -1658,7 +1717,9 @@ export function calcularIndicadores(r: ResultadoPlano, p: Premissas): Indicadore
   const receitaLiquida = receitaTotal - impostos;
   const margemBrutaPct = receitaLiquida > 0 ? (receitaLiquida - csp) / receitaLiquida : null;
   const ticket = ultimo && ultimo.clientesAtivos > 0 ? ultimo.receitaMensalidade / ultimo.clientesAtivos : r.ticketMedioMensalidade;
-  const churnMensal = 1 - Math.pow(Math.max(0, Math.min(1, p.renovacao_anual_pct)), 1 / 12);
+  // Churn vigente no fim do plano (pela fase de maturidade, quando ligada).
+  const renovacaoFim = ultimo ? 1 - ultimo.churnRenovacao : p.renovacao_anual_pct;
+  const churnMensal = 1 - Math.pow(Math.max(0, Math.min(1, renovacaoFim)), 1 / 12);
   const vidaMediaMeses = churnMensal > 0 ? Math.min(120, 1 / churnMensal) : 120;
   const consultoriaMedia = r.porte.length ? r.porte.reduce((s, x) => s + x.consultoria, 0) / r.porte.length : 0;
   const ltv = ticket != null && margemBrutaPct != null ? (ticket * vidaMediaMeses + consultoriaMedia) * margemBrutaPct : null;

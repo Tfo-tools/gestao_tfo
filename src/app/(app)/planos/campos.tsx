@@ -48,6 +48,40 @@ export function CampoPct({ valor, onChange, largura = "w-20" }: { valor: number;
   return <CampoNumero valor={Math.round(valor * 10000) / 100} onChange={(v) => onChange(v / 100)} largura={largura} sufixo="%" />;
 }
 
+/** Percentual que pode ficar vazio (null): mostra o `vazio` como dica enquanto não há valor. */
+export function CampoPctOpcional({
+  valor,
+  onChange,
+  vazio,
+  largura = "w-20",
+}: {
+  valor: number | null;
+  onChange: (v: number | null) => void;
+  vazio?: string;
+  largura?: string;
+}) {
+  const [rascunho, setRascunho] = useState<string | null>(null);
+  const texto = rascunho ?? (valor == null ? "" : formatar(Math.round(valor * 10000) / 100));
+  return (
+    <span className="inline-flex items-center gap-1">
+      <input
+        inputMode="decimal"
+        placeholder={vazio}
+        className={`input !py-1.5 text-right ${largura}`}
+        value={texto}
+        onChange={(e) => {
+          setRascunho(e.target.value);
+          if (e.target.value.trim() === "") return onChange(null);
+          const n = parse(e.target.value);
+          if (n !== null) onChange(n / 100);
+        }}
+        onBlur={() => setRascunho(null)}
+      />
+      <span className="text-[11px] text-text-muted">%</span>
+    </span>
+  );
+}
+
 function formatar(v: number): string {
   if (!Number.isFinite(v)) return "";
   return String(Math.round(v * 100) / 100).replace(".", ",");

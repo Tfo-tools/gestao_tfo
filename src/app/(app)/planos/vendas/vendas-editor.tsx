@@ -3,10 +3,10 @@
 import { useMemo, useState, useTransition } from "react";
 import type { CambioPlano } from "@/lib/plano-mestre-dados";
 import Link from "next/link";
-import { aplicarProduto, simularPlano, type Fase, type Premissas, type ProdutoConfig, type ProgramaExecucao, type Regra } from "@/lib/plano-mestre";
+import { aplicarProduto, MATURIDADE_PADRAO, rotuloMes, simularPlano, type Fase, type Premissas, type ProdutoConfig, type ProgramaExecucao, type Regra } from "@/lib/plano-mestre";
 import type { ParametrosTributarios } from "@/lib/impostos";
 import { salvarPremissas } from "../actions";
-import { CampoMes, CampoNumero, CampoPct, Secao } from "../campos";
+import { CampoMes, CampoNumero, CampoPct, CampoPctOpcional, Secao } from "../campos";
 import { brl, num, pct } from "../formato";
 import { BotoesVisao, CabecalhoGrade, montarColunas, somaCol, ultimoCol, type Coluna, type Visao } from "../grade";
 
@@ -60,6 +60,18 @@ export function VendasEditor({ id, premissasIniciais, regras, produto, tributos,
     { rotulo: "assinatura direta", valor: (c) => num(somaCol(c, (m) => m.vendasDiretas)), recuo: true },
     { rotulo: "Carteira contratada (fim)", valor: (c) => num(ultimoCol(c, (m) => m.carteira)) },
     { rotulo: "Clientes pagando mensalidade (fim)", valor: (c) => num(ultimoCol(c, (m) => m.clientesAtivos)) },
+    { rotulo: "saíram na renovação", valor: (c) => num(somaCol(c, (m) => m.saidas)), recuo: true },
+    ...(p.maturidade.ativo
+      ? [
+          {
+            rotulo: "Fase de maturidade (fim) · churn na renovação",
+            valor: (c: Coluna) => {
+              const u = c.meses[c.meses.length - 1];
+              return `${u.faseMaturidade ?? "—"} · ${pct(u.churnRenovacao, 1)}`;
+            },
+          },
+        ]
+      : []),
     { rotulo: "MRR contratado (fim)", valor: (c) => brl(ultimoCol(c, (m) => m.mrrContratado)) },
     {
       rotulo: "Crescimento planejado / efetivo (mês)",
@@ -217,9 +229,113 @@ export function VendasEditor({ id, premissasIniciais, regras, produto, tributos,
           )}
         </div>
         <p className="mt-2 text-[11px] text-text-faint">
-          Plano base sem investidor: 10% → 6% ao mês (premissa das sócias, 09/12/2026). A virada em R$ 4,8 mi de receita em 12 meses é o
-          limite do Simples Nacional.
+          Curva geral: vale nas fases de maturidade sem crescimento próprio (ou para todas, se as fases estiverem desligadas). A virada em
+          R$ 4,8 mi de receita em 12 meses é o limite do Simples Nacional.
         </p>
+      </Secao>
+
+      <Secao
+        titulo="Fases de maturidade: churn e crescimento"
+        ajuda="A fase é definida pelo número de clientes pagando mensalidade no mês anterior. O churn vale nos aniversários de contrato que caem dentro da fase (o cliente só sai na renovação). Crescimento vazio = usa a curva geral acima."
+      >
+        <label className="mb-3 flex items-center gap-2 text-[12.5px]">
+          <input
+            type="checkbox"
+            checked={p.maturidade.ativo}
+            onChange={(e) => mudar((d) => void (d.maturidade.ativo = e.target.checked))}
+          />
+          usar churn e crescimento por fase de maturidade
+          {!p.maturidade.ativo && (
+            <span className="text-text-faint">(desligado: vale a renovação geral de {pct(p.renovacao_anual_pct, 0)} das premissas do cenário)</span>
+          )}
+        </label>
+        {p.maturidade.ativo && (
+          <>
+            <table className="w-full text-[12.5px]">
+              <thead>
+                <tr className="border-b border-border text-left text-[11px] text-text-muted">
+                  <th className="py-2">Fase</th>
+                  <th className="text-right">A partir de (clientes pagando)</th>
+                  <th className="text-right">Churn na renovação (ano)</th>
+                  <th className="text-right">Equivale ao mês</th>
+                  <th className="text-right">Crescimento ao mês</th>
+                  <th className="text-right">Entra em</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {p.maturidade.fases.map((f, i) => {
+                  const entrada = r.meses.find((m) => m.faseMaturidade === f.nome)?.mes;
+                  const mensal = 1 - Math.pow(Math.max(0, 1 - f.churn_renovacao), 1 / 12);
+                  return (
+                    <tr key={i} className="border-b border-border-soft">
+                      <td className="py-1.5">
+                        <input
+                          className="input !py-1.5 w-36"
+                          value={f.nome}
+                          onChange={(e) => mudar((d) => void (d.maturidade.fases[i].nome = e.target.value))}
+                        />
+                      </td>
+                      <td className="text-right">
+                        <CampoNumero
+                          valor={f.a_partir_clientes}
+                          onChange={(v) => mudar((d) => void (d.maturidade.fases[i].a_partir_clientes = Math.max(0, v)))}
+                          largura="w-20"
+                        />
+                      </td>
+                      <td className="text-right">
+                        <CampoPct valor={f.churn_renovacao} onChange={(v) => mudar((d) => void (d.maturidade.fases[i].churn_renovacao = v))} />
+                      </td>
+                      <td className="text-right tabular-nums text-text-muted">{pct(mensal, 2)}</td>
+                      <td className="text-right">
+                        <CampoPctOpcional
+                          valor={f.crescimento_mes}
+                          vazio="curva"
+                          onChange={(v) => mudar((d) => void (d.maturidade.fases[i].crescimento_mes = v))}
+                        />
+                      </td>
+                      <td className="text-right text-text-muted">{entrada ? rotuloMes(entrada) : "não chega"}</td>
+                      <td className="text-right">
+                        <button className="text-xs text-danger" onClick={() => mudar((d) => void d.maturidade.fases.splice(i, 1))}>
+                          remover
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="mt-2 flex gap-4">
+              <button
+                className="text-xs font-medium text-primary-deep"
+                onClick={() =>
+                  mudar((d) => {
+                    const ult = d.maturidade.fases[d.maturidade.fases.length - 1];
+                    d.maturidade.fases.push({
+                      nome: "Nova fase",
+                      a_partir_clientes: (ult?.a_partir_clientes ?? 0) + 50,
+                      churn_renovacao: ult?.churn_renovacao ?? 0.1,
+                      crescimento_mes: null,
+                    });
+                  })
+                }
+              >
+                + fase
+              </button>
+              <button
+                className="text-xs text-text-muted"
+                onClick={() => mudar((d) => void (d.maturidade.fases = structuredClone(MATURIDADE_PADRAO.fases)))}
+              >
+                voltar aos valores de referência
+              </button>
+            </div>
+            <p className="mt-2 text-[11px] text-text-faint">
+              Churn: faixas de churn de clientes B2B para PME da Baita Aceleradora (2%, 1,5% e 1% ao mês, convertidos para o ano) e teto
+              de churn anual em contrato anual da Winning Sales (7%). Limites por número de clientes: premissa provisória da TFO, a
+              confirmar. Crescimento por fase: lacuna até a tabela do relatório &quot;Desempenho Operacional e Métricas Críticas&quot;.
+            </p>
+          </>
+        )}
       </Secao>
 
       {modoMrr && (
