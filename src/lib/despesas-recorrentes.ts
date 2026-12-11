@@ -33,7 +33,7 @@ export async function materializarDespesasRecorrentes(supabase: any) {
 
   const { data: recorrentes } = await supabase
     .from("despesas_recorrentes")
-    .select("id, plano_contas_id, produto_id, descricao, valor, pagador, dia_do_mes, data_inicio, data_fim")
+    .select("id, plano_contas_id, produto_id, descricao, valor, pagador, dia_do_mes, data_inicio, data_fim, valor_usd")
     .eq("ativo", true)
     .lte("data_inicio", mesAtualIso);
 
@@ -47,6 +47,7 @@ export async function materializarDespesasRecorrentes(supabase: any) {
     dia_do_mes: number;
     data_inicio: string;
     data_fim: string | null;
+    valor_usd: number | null;
   };
   const ativas = (recorrentes ?? []) as Recorrente[];
   if (ativas.length === 0) return;
@@ -107,6 +108,7 @@ export async function materializarDespesasRecorrentes(supabase: any) {
           comprovado: false,
           despesa_recorrente_id: r.id,
           criado_por: user?.id ?? null,
+          valor_usd: r.valor_usd ?? null,
         });
       }
       mes = proximoMes(mes);

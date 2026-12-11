@@ -19,6 +19,8 @@ import { PainelProgramas, PainelIndicadores, type ProgramaCaptacao } from "./pai
 import { DecisaoFatorR, TabelaEbitda } from "./resultado";
 import type { ParametrosTributarios } from "@/lib/impostos";
 import { salvarPremissas } from "../../actions";
+import type { CambioPlano } from "@/lib/plano-mestre-dados";
+import { PainelIndices } from "./indices";
 import { CampoMes, CampoNumero, CampoPct, Secao } from "../../campos";
 import { brl, num } from "../../formato";
 import { BotoesVisao, type Visao } from "../../grade";
@@ -33,9 +35,21 @@ type Props = {
   programasCaptacao: ProgramaCaptacao[];
   tributos: ParametrosTributarios;
   programasAprovados: ProgramaExecucao[];
+  cambio: CambioPlano;
 };
 
-export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras, produto, programasCaptacao, tributos, programasAprovados }: Props) {
+export function PlanoEditor({
+  id,
+  nomeInicial,
+  isBase,
+  premissasIniciais,
+  regras,
+  produto,
+  programasCaptacao,
+  tributos,
+  programasAprovados,
+  cambio,
+}: Props) {
   const [nome, setNome] = useState(nomeInicial);
   const [p, setP] = useState<Premissas>(premissasIniciais);
   const [sujo, setSujo] = useState(false);
@@ -45,16 +59,20 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
   const [apoio, setApoio] = useState(false);
 
   const pCalculo = useMemo(() => aplicarProduto(p, produto), [p, produto]);
-  const r = useMemo(() => simularPlano(pCalculo, regras, tributos, programasAprovados), [pCalculo, regras, tributos, programasAprovados]);
-  const rAlternativo = useMemo(
+  const r = useMemo(
+    () => simularPlano(pCalculo, regras, tributos, programasAprovados, cambio),
+    [pCalculo, regras, tributos, programasAprovados, cambio],
+  );
+  const rV = useMemo(
+    () => (pCalculo.fator_r_decisao === "anexo_v" ? r : simularPlano({ ...pCalculo, fator_r_decisao: "anexo_v" }, regras, tributos, programasAprovados, cambio)),
+    [r, pCalculo, regras, tributos, programasAprovados, cambio],
+  );
+  const rC = useMemo(
     () =>
-      simularPlano(
-        { ...pCalculo, fator_r_decisao: pCalculo.fator_r_decisao === "complementar" ? "anexo_v" : "complementar" },
-        regras,
-        tributos,
-        programasAprovados,
-      ),
-    [pCalculo, regras, tributos, programasAprovados],
+      pCalculo.fator_r_decisao === "complementar"
+        ? r
+        : simularPlano({ ...pCalculo, fator_r_decisao: "complementar" }, regras, tributos, programasAprovados, cambio),
+    [r, pCalculo, regras, tributos, programasAprovados, cambio],
   );
   const ind = useMemo(() => calcularIndicadores(r, pCalculo), [r, pCalculo]);
   const porAno = useMemo(() => indicadoresPorAno(r), [r]);
@@ -118,7 +136,8 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
 
       <DecisaoFatorR
         atual={r}
-        alternativo={rAlternativo}
+        rV={rV}
+        rC={rC}
         decisao={p.fator_r_decisao}
         simples={p.imposto.modo === "simples"}
         pendente={sujo}
@@ -127,9 +146,15 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
 
       <div className="mb-5 grid grid-cols-3 gap-3 xl:grid-cols-6">
         <Cartao
-          titulo="Necessidade de caixa"
-          valor={r.valeCaixa < 0 ? brl(-r.valeCaixa) : "não há"}
-          nota={r.mesVale ? `pior momento em ${rotuloMes(r.mesVale)}` : "o caixa nunca fica negativo"}
+          titulo={r.totalAporteSocias > 0 ? "Aporte das sócias" : "Necessidade de caixa"}
+          valor={r.totalAporteSocias > 0 ? brl(r.totalAporteSocias) : r.valeCaixa < 0 ? brl(-r.valeCaixa) : "não há"}
+          nota={
+            r.totalAporteSocias > 0
+              ? `com reserva de ${num(p.reserva_caixa_meses)} mês(es) de custo fixo`
+              : r.mesVale
+                ? `pior momento em ${rotuloMes(r.mesVale)}`
+                : "o caixa nunca fica negativo"
+          }
           destaque
         />
         <Cartao
@@ -165,10 +190,12 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
             Renovam no aniversário do contrato (anual)
             <CampoPct valor={p.renovacao_anual_pct} onChange={(v) => mudar((d) => void (d.renovacao_anual_pct = v))} />
           </label>
-          <label className="flex items-center gap-2">
-            Reajuste anual dos preços
-            <CampoPct valor={p.reajuste_anual_pct} onChange={(v) => mudar((d) => void (d.reajuste_anual_pct = v))} />
-          </label>
+          {p.reajuste_precos !== "ipca" && (
+            <label className="flex items-center gap-2">
+              Reajuste anual dos preços
+              <CampoPct valor={p.reajuste_anual_pct} onChange={(v) => mudar((d) => void (d.reajuste_anual_pct = v))} />
+            </label>
+          )}
           <label className="flex items-center gap-2">
             Imposto
             <select
@@ -190,6 +217,13 @@ export function PlanoEditor({ id, nomeInicial, isBase, premissasIniciais, regras
           Contrato de 12 meses: o cliente só pode sair no aniversário. &quot;Simples (Fator R)&quot; calcula a alíquota efetiva pelo anexo III
           ou V, a partir da folha (linhas marcadas como folha nas regras).
         </p>
+      </Secao>
+
+      <Secao
+        titulo="Inflação, câmbio e reserva de caixa"
+        ajuda="Projeções oficiais do Boletim Focus (Banco Central). O número fica gravado com a data do boletim e só muda quando você decide atualizar."
+      >
+        <PainelIndices p={p} cambio={cambio} mudar={mudar} />
       </Secao>
 
       <Secao

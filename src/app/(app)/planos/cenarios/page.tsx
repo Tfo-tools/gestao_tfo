@@ -7,7 +7,7 @@ import { brl, rotuloMesIso } from "../formato";
 
 export default async function CenariosPage() {
   const supabase = await createClient();
-  const [{ data: planos }, { regras, produto, tributos, programasAprovados }] = await Promise.all([
+  const [{ data: planos }, { regras, produto, tributos, programasAprovados, cambio }] = await Promise.all([
     supabase.from("pm_planos").select("id, nome, descricao, is_base, premissas, updated_at").order("created_at"),
     carregarContextoPlano(supabase),
   ]);
@@ -44,7 +44,7 @@ export default async function CenariosPage() {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {(planos ?? []).map((p) => {
-          const r = simularPlano(aplicarProduto(normalizarPremissas(p.premissas), produto?.config), regras, tributos, programasAprovados);
+          const r = simularPlano(aplicarProduto(normalizarPremissas(p.premissas), produto?.config), regras, tributos, programasAprovados, cambio);
           return (
             <Link
               key={p.id}

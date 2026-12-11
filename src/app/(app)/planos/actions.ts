@@ -125,3 +125,9 @@ export async function salvarProduto(id: string, nome: string, config: ProdutoCon
   revalidatePath("/planos", "layout");
   return { error: null, ok: true };
 }
+
+/** Medianas mais recentes do Boletim Focus (IPCA e câmbio), para comparar com as do plano. */
+export async function buscarFocusAtual() {
+  const { buscarFocus } = await import("@/lib/cambio");
+  return buscarFocus();
+}

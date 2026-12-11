@@ -15,12 +15,16 @@ export async function carregarRegras(supabase: Supa): Promise<RegraComDetalhes[]
   const { data } = await supabase
     .from("pm_regras")
     .select(
-      "id, nome, grupo, comportamento, parametros, data_inicio, data_fim, reajuste_anual_pct, origem, como_cobram, observacoes, justificativa, e_folha, ativo, ordem, plano_contas_id, plano_contas(codigo, conta)",
+      "id, nome, grupo, comportamento, parametros, data_inicio, data_fim, reajuste_anual_pct, origem, como_cobram, observacoes, justificativa, e_folha, ativo, ordem, plano_contas_id, plano_contas(codigo, conta, classificacao)",
     )
     .order("ordem");
 
   return (data ?? []).map((r) => {
-    const pc = (Array.isArray(r.plano_contas) ? r.plano_contas[0] : r.plano_contas) as { codigo: string; conta: string } | null;
+    const pc = (Array.isArray(r.plano_contas) ? r.plano_contas[0] : r.plano_contas) as {
+      codigo: string;
+      conta: string;
+      classificacao: string | null;
+    } | null;
     return {
       id: r.id,
       nome: r.nome,
@@ -40,6 +44,7 @@ export async function carregarRegras(supabase: Supa): Promise<RegraComDetalhes[]
       plano_contas_id: r.plano_contas_id,
       codigo: pc?.codigo ?? null,
       conta: pc?.conta ?? null,
+      classificacao: pc?.classificacao === "fixa" || pc?.classificacao === "variavel" ? pc.classificacao : null,
     };
   });
 }
@@ -111,13 +116,67 @@ function nomeCurto(nome: string): string {
   return /centelha/i.test(nome) ? "Centelha" : nome;
 }
 
+export type SpreadMeio = { id: string; nome: string; spread: number; lancamentos: number; ultimo: string };
+export type CambioPlano = {
+  /** Spread médio por cartão (últimos 6 lançamentos em dólar de cada um). */
+  spreadPorMeio: Record<string, number>;
+  /** Média dos últimos 6 lançamentos em dólar, de qualquer cartão (vale para linha sem cartão). */
+  spreadMedio: number | null;
+  meios: SpreadMeio[];
+};
+
+/** Spread que os cartões cobraram nas compras em dólar: (R$ cobrado sem IOF) ÷ (US$ × PTAX do dia) − 1,
+ * gravado em cada lançamento. O plano usa a média dos últimos lançamentos de cada cartão. */
+export async function carregarCambio(supabase: Supa): Promise<CambioPlano> {
+  const { data } = await supabase
+    .from("despesas")
+    .select("id, data_gasto, spread, despesa_pagamentos(meio_pagamento_id, meios_pagamento(id, banco, bandeira, tipo))")
+    .not("spread", "is", null)
+    .order("data_gasto", { ascending: false })
+    .limit(120);
+  type Linha = { data_gasto: string; spread: number; meio: { id: string; nome: string } | null };
+  const linhas: Linha[] = (data ?? []).map((d) => {
+    const pags = (Array.isArray(d.despesa_pagamentos) ? d.despesa_pagamentos : [d.despesa_pagamentos]).filter(Boolean) as {
+      meio_pagamento_id: string | null;
+      meios_pagamento: { id: string; banco: string; bandeira: string | null; tipo: string } | { id: string; banco: string; bandeira: string | null; tipo: string }[] | null;
+    }[];
+    const mp = pags.map((x) => (Array.isArray(x.meios_pagamento) ? x.meios_pagamento[0] : x.meios_pagamento)).find(Boolean) ?? null;
+    return {
+      data_gasto: d.data_gasto,
+      spread: Number(d.spread),
+      meio: mp ? { id: mp.id, nome: [mp.banco, mp.bandeira].filter(Boolean).join(" ") } : null,
+    };
+  });
+  const media = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
+  const porMeio = new Map<string, { nome: string; spreads: number[]; ultimo: string }>();
+  for (const l of linhas) {
+    if (!l.meio) continue;
+    const atual = porMeio.get(l.meio.id) ?? { nome: l.meio.nome, spreads: [], ultimo: l.data_gasto };
+    if (atual.spreads.length < 6) atual.spreads.push(l.spread);
+    porMeio.set(l.meio.id, atual);
+  }
+  const meios: SpreadMeio[] = [...porMeio.entries()].map(([id, v]) => ({
+    id,
+    nome: v.nome,
+    spread: media(v.spreads) ?? 0,
+    lancamentos: v.spreads.length,
+    ultimo: v.ultimo,
+  }));
+  return {
+    spreadPorMeio: Object.fromEntries(meios.map((m) => [m.id, m.spread])),
+    spreadMedio: media(linhas.slice(0, 6).map((l) => l.spread)),
+    meios,
+  };
+}
+
 /** Tudo o que a simulação precisa além das premissas do cenário. */
 export async function carregarContextoPlano(supabase: Supa) {
-  const [regras, produto, tributos, programasAprovados] = await Promise.all([
+  const [regras, produto, tributos, programasAprovados, cambio] = await Promise.all([
     carregarRegras(supabase),
     carregarProduto(supabase),
     carregarTributos(supabase),
     carregarProgramasAprovados(supabase),
+    carregarCambio(supabase),
   ]);
-  return { regras, produto, tributos, programasAprovados };
+  return { regras, produto, tributos, programasAprovados, cambio };
 }

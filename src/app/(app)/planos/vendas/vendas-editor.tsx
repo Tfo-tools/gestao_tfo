@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import type { CambioPlano } from "@/lib/plano-mestre-dados";
 import Link from "next/link";
 import { aplicarProduto, simularPlano, type Fase, type Premissas, type ProdutoConfig, type ProgramaExecucao, type Regra } from "@/lib/plano-mestre";
 import type { ParametrosTributarios } from "@/lib/impostos";
@@ -16,9 +17,10 @@ type Props = {
   produto: ProdutoConfig | null;
   tributos: ParametrosTributarios;
   programasAprovados: ProgramaExecucao[];
+  cambio: CambioPlano;
 };
 
-export function VendasEditor({ id, premissasIniciais, regras, produto, tributos, programasAprovados }: Props) {
+export function VendasEditor({ id, premissasIniciais, regras, produto, tributos, programasAprovados, cambio }: Props) {
   const [p, setP] = useState<Premissas>(premissasIniciais);
   const [sujo, setSujo] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -26,7 +28,10 @@ export function VendasEditor({ id, premissasIniciais, regras, produto, tributos,
   const [visao, setVisao] = useState<Visao>("ano");
 
   const pCalculo = useMemo(() => aplicarProduto(p, produto), [p, produto]);
-  const r = useMemo(() => simularPlano(pCalculo, regras, tributos, programasAprovados), [pCalculo, regras, tributos, programasAprovados]);
+  const r = useMemo(
+    () => simularPlano(pCalculo, regras, tributos, programasAprovados, cambio),
+    [pCalculo, regras, tributos, programasAprovados, cambio],
+  );
   const modoMrr = p.crescimento.modo === "mrr";
   const portesIds = pCalculo.portes.map((po) => po.id);
 

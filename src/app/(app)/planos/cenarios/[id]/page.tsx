@@ -31,6 +31,7 @@ export default async function CenarioPage({ params }: { params: Promise<{ id: st
         programasCaptacao={programasCaptacao}
         tributos={ctx.tributos}
         programasAprovados={ctx.programasAprovados}
+        cambio={ctx.cambio}
       />
     </div>
   );

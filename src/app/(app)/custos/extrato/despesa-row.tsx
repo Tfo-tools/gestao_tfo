@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CamposDolar } from "../campos-dolar";
 import { useAcaoEdicao } from "@/lib/use-acao-edicao";
 import { atualizarDespesa, excluirDespesa, type DespesaFormState } from "../actions";
 import { AnexoButton } from "./anexo-button";
@@ -33,6 +34,10 @@ export type DespesaRowData = {
   pagador: string | null;
   forma_pagamento?: string | null;
   valor_fatura?: number | null;
+  valor_usd?: number | null;
+  iof?: number | null;
+  ptax?: number | null;
+  spread?: number | null;
   plano_contas_id: string | null;
   plano_contas: { codigo: string; conta: string } | null;
   despesa_produtos: { produtos: { id: string; nome: string } | null }[];
@@ -216,6 +221,9 @@ export function DespesaRow({
                 onChange={(e) => setValorFatura(e.target.value)}
                 className="input w-[110px]"
               />
+            </div>
+            <div className="w-full max-w-[460px]">
+              <CamposDolar valorUsd={despesa.valor_usd ?? null} iof={despesa.iof ?? null} ptax={despesa.ptax ?? null} spread={despesa.spread ?? null} />
             </div>
             <div className="min-w-[140px] flex-1">
               <label className="mb-1 block text-[10.5px] text-text-faint">Descrição</label>

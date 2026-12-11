@@ -2,6 +2,9 @@
 
 import { Fragment, useMemo, useState, useTransition } from "react";
 import {
+  CONTA_HOSPEDAGEM,
+  CONTA_LOCOMOCAO,
+  contextoRegras,
   custoDaRegra,
   DIRECIONADORES,
   linhaDreDoCodigo,
@@ -10,7 +13,7 @@ import {
   type Premissas,
   type ProgramaExecucao,
 } from "@/lib/plano-mestre";
-import type { RegraComDetalhes } from "@/lib/plano-mestre-dados";
+import type { CambioPlano, RegraComDetalhes } from "@/lib/plano-mestre-dados";
 import type { ParametrosTributarios } from "@/lib/impostos";
 import { sugestaoDaConta } from "@/lib/plano-contas-comportamento";
 import { salvarPremissas } from "../actions";
@@ -30,9 +33,10 @@ type Props = {
   contas: Conta[];
   tributos: ParametrosTributarios;
   programasAprovados: ProgramaExecucao[];
+  cambio: CambioPlano;
 };
 
-export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, contas, tributos, programasAprovados }: Props) {
+export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, contas, tributos, programasAprovados, cambio }: Props) {
   const [visao, setVisao] = useState<Visao>("ano");
   const [desligadas, setDesligadas] = useState<string[]>(premissas.regras_desligadas);
   const [gruposAbertos, setGruposAbertos] = useState<Set<string>>(new Set());
@@ -42,9 +46,10 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
   const [salvando, iniciar] = useTransition();
 
   const r = useMemo(
-    () => simularPlano({ ...premissasCalculo, regras_desligadas: desligadas }, regras, tributos, programasAprovados),
-    [premissasCalculo, desligadas, regras, tributos, programasAprovados],
+    () => simularPlano({ ...premissasCalculo, regras_desligadas: desligadas }, regras, tributos, programasAprovados, cambio),
+    [premissasCalculo, desligadas, regras, tributos, programasAprovados, cambio],
   );
+  const ctxRegras = useMemo(() => contextoRegras(premissasCalculo, cambio), [premissasCalculo, cambio]);
   const colunas = useMemo(() => montarColunas(r.meses, visao), [r, visao]);
 
   // Linhas que aparecem: ativas e do tipo que o cenário usa. Desativadas não aparecem.
@@ -52,11 +57,16 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
   const grupos = contas.filter((c) => nivel(c.codigo) === 2);
   const contasDoGrupo = (g: string) => contas.filter((c) => c.codigo.startsWith(`${g}.`) && nivel(c.codigo) >= 3);
   const regrasDaConta = (codigo: string) => visiveis.filter((x) => x.codigo === codigo);
+  // Viagem das feiras: a regra mora em 2.1.8, mas a passagem e a hospedagem aparecem nas contas delas.
+  const viagensDaConta = (codigo: string) =>
+    codigo === CONTA_LOCOMOCAO || codigo === CONTA_HOSPEDAGEM ? visiveis.filter((x) => x.comportamento === "eventos") : [];
   const complemento = (codigo: string) => (codigo === "2.3.1" ? (m: (typeof r.meses)[number]) => m.complementoFatorR : null);
 
   const valorRegra = (id: string) => (c: (typeof colunas)[number]) => somaCol(c, (m) => m.porRegra[id] ?? 0);
   const valorConta = (codigo: string) => (c: (typeof colunas)[number]) =>
-    regrasDaConta(codigo).reduce((s, x) => s + somaCol(c, (m) => m.porRegra[x.id] ?? 0), 0) + (complemento(codigo) ? somaCol(c, complemento(codigo)!) : 0);
+    regrasDaConta(codigo).reduce((s, x) => s + somaCol(c, (m) => m.porRegra[x.id] ?? 0), 0) +
+    viagensDaConta(codigo).reduce((s, x) => s + somaCol(c, (m) => m.porRegra[`${x.id}|${codigo}`] ?? 0), 0) +
+    (complemento(codigo) ? somaCol(c, complemento(codigo)!) : 0);
   const valorGrupo = (g: string) => (c: (typeof colunas)[number]) => somaCol(c, (m) => m.custos[linhaDreDoCodigo(`${g}.0`)]);
   const total = (c: (typeof colunas)[number]) => somaCol(c, (m) => m.custoTotal);
 
@@ -151,6 +161,7 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
                                           <EtiquetaOrigem origem={x.origem} />
                                           {x.grupo === "evolucao" && <span className="rounded bg-primary-soft px-1.5 py-0.5 font-semibold uppercase text-primary-deep">evolução</span>}
                                           {x.e_folha && <span className="uppercase">folha</span>}
+                                          {x.parametros.moeda === "usd" && <span className="rounded bg-bg px-1.5 py-0.5 font-semibold">US$</span>}
                                           {desl && <span className="uppercase">fora deste cenário</span>}
                                         </div>
                                       </td>
@@ -168,7 +179,9 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
                                             {pe.nome || "—"}
                                           </td>
                                           {celulas((col) =>
-                                            desl ? 0 : col.meses.reduce((s, m) => s + custoDaRegra({ ...x, parametros: { pessoas: [pe] } }, m.mes, ZERO), 0),
+                                            desl
+                                              ? 0
+                                              : col.meses.reduce((s, m) => s + custoDaRegra({ ...x, parametros: { ...x.parametros, pessoas: [pe] } }, m.mes, ZERO, undefined, ctxRegras), 0),
                                           )}
                                           <td />
                                         </tr>
@@ -185,7 +198,7 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
                                               </label>
                                             </div>
                                             {x.justificativa && <p className="mt-1 text-[12px]">Justificativa: {x.justificativa}</p>}
-                                            <FormRegra regra={x} contas={contas} onFechar={() => setAberta(null)} />
+                                            <FormRegra regra={x} contas={contas} cartoes={cambio.meios} onFechar={() => setAberta(null)} />
                                           </div>
                                         </td>
                                       </tr>
@@ -193,6 +206,15 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
                                   </Fragment>
                                 );
                               })}
+                              {viagensDaConta(c.codigo).map((x) => (
+                                <tr key={`viagem-${x.id}`} className="border-t border-border-soft text-text-muted">
+                                  <td className="sticky left-0 z-10 bg-surface py-1.5 pr-4" style={{ paddingLeft: 48 + (nivel(c.codigo) - 3) * 14 }}>
+                                    Viagens das feiras: {x.nome} <span className="text-[10.5px]">(edite na tabela de feiras, em 2.1.8)</span>
+                                  </td>
+                                  {celulas((col) => somaCol(col, (m) => m.porRegra[`${x.id}|${c.codigo}`] ?? 0))}
+                                  <td />
+                                </tr>
+                              ))}
                               {comp && r.meses.some((m) => m.complementoFatorR > 0) && (
                                 <tr className="border-t border-border-soft text-text-muted">
                                   <td className="sticky left-0 z-10 bg-surface py-1.5 pr-4" style={{ paddingLeft: 48 }}>
@@ -210,6 +232,7 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
                                         <FormRegra
                                           contas={contas}
                                           contaInicial={c.id}
+                                          cartoes={cambio.meios}
                                           comportamentoInicial={sugestaoDaConta(c.codigo)?.comportamento ?? "manual"}
                                           onFechar={() => setAberta(null)}
                                         />

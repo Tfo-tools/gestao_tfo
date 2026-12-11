@@ -60,6 +60,7 @@ export default async function CustosPage({ searchParams }: { searchParams: Promi
         contas={contasOrdenadas}
         tributos={ctx.tributos}
         programasAprovados={ctx.programasAprovados}
+        cambio={ctx.cambio}
       />
     </div>
   );

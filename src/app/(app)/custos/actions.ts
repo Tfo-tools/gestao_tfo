@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { buscarPtax, calcularSpread } from "@/lib/cambio";
 import { congelarPlanoDoMes } from "@/lib/acompanhamento-plano";
 import { nomeArquivoSeguro } from "@/lib/nome-arquivo-seguro";
 import { lerNotaFiscal, notaIaConfigurada, type NotaExtraida } from "@/lib/custos-ia";
@@ -26,6 +27,20 @@ export async function lerNotaDespesa(formData: FormData): Promise<{ error: strin
   if (r.error || !r.nota) return { error: r.error ?? "Não consegui ler a nota." };
   const conta_nome = r.nota.conta_codigo ? lista.find((c) => c.codigo === r.nota!.conta_codigo)?.conta ?? null : null;
   return { error: null, nota: { ...r.nota, conta_nome } };
+}
+
+/** Campos de compra em dólar (só quando o formulário traz o bloco "Cobrado em dólar"). */
+async function camposDolar(formData: FormData, valorCobrado: number, dataGasto: string) {
+  if (formData.get("campos_dolar") !== "1") return null;
+  const vazio = { valor_usd: null, iof: null, ptax: null, spread: null };
+  if (formData.get("em_dolar") !== "on") return vazio;
+  const valor_usd = Number(formData.get("valor_usd") || 0) || null;
+  if (!valor_usd) return vazio;
+  const iofRaw = String(formData.get("iof") || "").trim();
+  const iof = iofRaw ? Number(iofRaw) : null;
+  if (!dataGasto) return { ...vazio, valor_usd, iof };
+  const ptax = await buscarPtax(dataGasto);
+  return { valor_usd, iof, ptax: ptax?.venda ?? null, spread: ptax ? calcularSpread(valorCobrado, valor_usd, ptax.venda, iof) : null };
 }
 
 export type DespesaFormState = { error: string | null; success?: boolean };
@@ -129,6 +144,7 @@ async function criarDespesaAvulsa(formData: FormData): Promise<DespesaFormState>
     data: { user },
   } = await supabase.auth.getUser();
 
+  const dolar = await camposDolar(formData, valor_total, data_gasto);
   const { data: despesa, error } = await supabase
     .from("despesas")
     .insert({
@@ -144,6 +160,7 @@ async function criarDespesaAvulsa(formData: FormData): Promise<DespesaFormState>
       programa_id,
       viagem_id,
       criado_por: user?.id ?? null,
+      ...(dolar ?? {}),
     })
     .select("id")
     .single();
@@ -217,6 +234,7 @@ async function criarRecorrente(formData: FormData): Promise<DespesaFormState> {
       data_inicio,
       data_fim,
       criado_por: user?.id ?? null,
+      valor_usd: formData.get("em_dolar") === "on" ? Number(formData.get("valor_usd") || 0) || null : null,
     })
     .select("id")
     .single();
@@ -270,6 +288,9 @@ export async function atualizarRecorrente(
       data_inicio,
       data_fim,
       updated_at: new Date().toISOString(),
+      ...(formData.get("campos_dolar") === "1"
+        ? { valor_usd: formData.get("em_dolar") === "on" ? Number(formData.get("valor_usd") || 0) || null : null }
+        : {}),
     })
     .eq("id", id);
 
@@ -322,9 +343,11 @@ export async function atualizarDespesa(
     pagador,
   });
 
+  const dolar = await camposDolar(formData, valor_total, data_gasto);
   const { error } = await supabase
     .from("despesas")
     .update({
+      ...(dolar ?? {}),
       data_gasto,
       plano_contas_id,
       produto_id: produtoIds[0] ?? null,

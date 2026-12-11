@@ -46,6 +46,7 @@ export default async function VendasPage({ searchParams }: { searchParams: Promi
         produto={ctx.produto?.config ?? null}
         tributos={ctx.tributos}
         programasAprovados={ctx.programasAprovados}
+        cambio={ctx.cambio}
       />
     </div>
   );

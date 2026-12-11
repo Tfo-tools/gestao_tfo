@@ -22,7 +22,7 @@ export default async function IndicadoresPlanosPage({ searchParams }: { searchPa
   }
   const calculados = lista.map((pl) => {
     const p = aplicarProduto(normalizarPremissas(pl.premissas), ctx.produto?.config);
-    const r = simularPlano(p, ctx.regras, ctx.tributos, ctx.programasAprovados);
+    const r = simularPlano(p, ctx.regras, ctx.tributos, ctx.programasAprovados, ctx.cambio);
     return { pl, p, r, ind: calcularIndicadores(r, p) };
   });
   const atual = calculados.find((x) => x.pl.id === cenario) ?? calculados.find((x) => x.pl.is_base) ?? calculados[0];

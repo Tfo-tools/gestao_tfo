@@ -47,6 +47,7 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
         { rotulo: "Consultoria", valor: s((m) => m.receitaConsultoria) },
         { rotulo: "Implementação (assinatura direta)", valor: s((m) => m.receitaImplantacao) },
         { rotulo: "Mensalidades", valor: s((m) => m.receitaMensalidade) },
+        { rotulo: "Taxa de licenciamento e royalties dos consultores [lacuna]", valor: () => "—" },
       ],
     },
     { rotulo: "(−) Impostos sobre a receita", valor: neg((m) => m.impostos) },
@@ -76,8 +77,16 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
       filhos: programasAporte.map((nome) => ({ rotulo: nome, valor: s((m) => m.aportesPor[nome] ?? 0) })),
     },
     { rotulo: "Resultado com aportes", valor: s((m) => m.resultado + m.aportes), tipo: "total" },
-    { rotulo: "Caixa acumulado sem programas (fim)", valor: (c) => brl(ultimoCol(c, (m) => m.caixaSemProgramas)), separador: true },
-    { rotulo: "Caixa acumulado com programas (fim)", valor: (c) => brl(ultimoCol(c, (m) => m.caixa)), tipo: "subtotal" },
+  );
+  if (meses.some((m) => m.aporteSocias > 0 || m.reservaCaixa > 0)) {
+    linhas.push(
+      { rotulo: "(+) Aporte das sócias (capital)", valor: s((m) => m.aporteSocias), tipo: "programa", separador: true },
+      { rotulo: "Reserva mínima de caixa (fim)", valor: (c) => brl(ultimoCol(c, (m) => m.reservaCaixa)), tipo: "recuo" },
+    );
+  }
+  linhas.push(
+    { rotulo: "Caixa acumulado sem programas e sem aportes das sócias (fim)", valor: (c) => brl(ultimoCol(c, (m) => m.caixaSemProgramas)), separador: true },
+    { rotulo: "Caixa (fim)", valor: (c) => brl(ultimoCol(c, (m) => m.caixa)), tipo: "subtotal" },
   );
 
   const apoioLinhas: Linha[] = [
@@ -143,7 +152,9 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
             ) : (
               <>
                 {l.rotulo}
-                {l.tipo === "programa" && <span className="ml-2 rounded bg-cream px-1.5 py-0.5 text-[10px] font-semibold uppercase text-cream-deep">pago pelo programa</span>}
+                {l.tipo === "programa" && !l.rotulo.includes("sócias") && (
+                  <span className="ml-2 rounded bg-cream px-1.5 py-0.5 text-[10px] font-semibold uppercase text-cream-deep">pago pelo programa</span>
+                )}
               </>
             )}
           </td>
@@ -180,99 +191,113 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
   );
 }
 
-/** Fator R abaixo de 28%: compara aceitar o Anexo V com complementar o pró-labore, ano a ano. */
+type DecisaoR = "anexo_v" | "complementar" | "automatico";
+const NOME_DECISAO: Record<DecisaoR, string> = {
+  anexo_v: "aceitar o Anexo V",
+  complementar: "complementar o pró-labore e manter o Anexo III",
+  automatico: "automático: complementa só nos meses em que sai mais barato que o Anexo V",
+};
+
+/** Fator R abaixo de 28%: compara aceitar o Anexo V, complementar sempre e o automático, ano a ano. */
 export function DecisaoFatorR({
   atual,
-  alternativo,
+  rV,
+  rC,
   decisao,
   simples,
   pendente,
   onDecidir,
 }: {
   atual: ResultadoPlano;
-  alternativo: ResultadoPlano;
-  decisao: "anexo_v" | "complementar";
+  rV: ResultadoPlano;
+  rC: ResultadoPlano;
+  decisao: DecisaoR;
   simples: boolean;
   pendente: boolean;
-  onDecidir: (d: "anexo_v" | "complementar") => void;
+  onDecidir: (d: DecisaoR) => void;
 }) {
   if (!simples) return null;
-  const rV = decisao === "anexo_v" ? atual : alternativo;
-  const rC = decisao === "complementar" ? atual : alternativo;
   const abaixo = rV.meses.filter((m) => m.regime === "simples_v");
   const complementoTotal = rC.meses.reduce((s, m) => s + m.complementoFatorR, 0);
   if (abaixo.length === 0 && complementoTotal === 0) return null;
 
   const anos = [...new Set(rV.meses.map((m) => m.mes.slice(0, 4)))];
   const doAno = (r: ResultadoPlano, a: string) => r.meses.filter((m) => m.mes.startsWith(a));
+  const custo = (ms: MesPlano[]) => ms.reduce((s, m) => s + m.impostos + m.complementoFatorR, 0);
   const linhas = anos
     .map((a) => {
       const v = doAno(rV, a);
       const c = doAno(rC, a);
-      const impV = v.reduce((s, m) => s + m.impostos, 0);
-      const impC = c.reduce((s, m) => s + m.impostos, 0);
-      const comp = c.reduce((s, m) => s + m.complementoFatorR, 0);
-      return { a, impV, impC, comp, dif: impC + comp - impV };
+      const auto = doAno(atual, a);
+      return {
+        a,
+        v: custo(v),
+        c: custo(c),
+        comp: c.reduce((s, m) => s + m.complementoFatorR, 0),
+        auto: custo(auto),
+        mesesComp: auto.filter((m) => m.complementoFatorR > 0).length,
+      };
     })
-    .filter((l) => Math.abs(l.impV - l.impC) > 1 || l.comp > 0);
-  const totalDif = linhas.reduce((s, l) => s + l.dif, 0);
+    .filter((l) => Math.abs(l.v - l.c) > 1 || l.comp > 0);
+  const tot = (k: "v" | "c" | "auto") => linhas.reduce((s, l) => s + l[k], 0);
 
   return (
     <section className="mb-5 rounded-xl border border-cream-deep bg-cream/60 p-5">
       <h2 className="font-heading text-[15px] font-semibold">Decisão: Fator R</h2>
       <p className="mt-1 text-[12.5px]">
         Sem ajuste, a folha fica abaixo de 28% da receita dos últimos 12 meses em {abaixo.length} mês(es)
-        {abaixo[0] ? `, a partir de ${rotuloMes(abaixo[0].mes)}` : ""}, e o serviço vai para o Anexo V do Simples (alíquota maior). Compare
-        as duas saídas e escolha:
+        {abaixo[0] ? `, a partir de ${rotuloMes(abaixo[0].mes)}` : ""}, e o serviço vai para o Anexo V do Simples (alíquota maior). Custo de
+        cada saída para a empresa (impostos + pró-labore a mais):
       </p>
-      <table className="mt-3 w-full max-w-[760px] text-[12px]">
+      <table className="mt-3 w-full max-w-[820px] text-[12px]">
         <thead>
           <tr className="border-b border-border text-[11px] text-text-muted">
             <th className="py-1.5 text-left">Ano</th>
-            <th className="text-right">Aceitar o Anexo V: impostos</th>
-            <th className="text-right">Complementar: impostos</th>
-            <th className="text-right">Complementar: pró-labore a mais</th>
-            <th className="text-right">Diferença (complementar − aceitar)</th>
+            <th className="text-right">Aceitar o Anexo V</th>
+            <th className="text-right">Complementar sempre</th>
+            <th className="text-right">(pró-labore a mais)</th>
+            {decisao === "automatico" && <th className="text-right">Automático</th>}
+            {decisao === "automatico" && <th className="text-right">meses complementados</th>}
           </tr>
         </thead>
         <tbody>
           {linhas.map((l) => (
             <tr key={l.a} className="border-b border-border-soft">
               <td className="py-1.5">{l.a}</td>
-              <td className="text-right tabular-nums">{brl(l.impV)}</td>
-              <td className="text-right tabular-nums">{brl(l.impC)}</td>
-              <td className="text-right tabular-nums">{brl(l.comp)}</td>
-              <td className={`text-right font-medium tabular-nums ${l.dif > 0 ? "text-danger" : "text-success"}`}>{brl(l.dif)}</td>
+              <td className="text-right tabular-nums">{brl(l.v)}</td>
+              <td className={`text-right tabular-nums ${l.c > l.v ? "text-danger" : "text-success"}`}>{brl(l.c)}</td>
+              <td className="text-right tabular-nums text-text-muted">{brl(l.comp)}</td>
+              {decisao === "automatico" && <td className="text-right font-medium tabular-nums">{brl(l.auto)}</td>}
+              {decisao === "automatico" && <td className="text-right tabular-nums">{l.mesesComp}</td>}
             </tr>
           ))}
           <tr className="font-semibold">
             <td className="py-1.5">Total</td>
-            <td colSpan={3} />
-            <td className={`text-right tabular-nums ${totalDif > 0 ? "text-danger" : "text-success"}`}>{brl(totalDif)}</td>
+            <td className="text-right tabular-nums">{brl(tot("v"))}</td>
+            <td className="text-right tabular-nums">{brl(tot("c"))}</td>
+            <td />
+            {decisao === "automatico" && <td className="text-right tabular-nums">{brl(tot("auto"))}</td>}
+            {decisao === "automatico" && <td />}
           </tr>
         </tbody>
       </table>
       <p className="mt-2 text-[11px] text-text-muted">
-        Diferença positiva: complementar custa mais à empresa do que aceitar o Anexo V. O pró-labore a mais vira renda das sócias, com INSS e
-        imposto de renda na pessoa física, que não entram nesta conta.
+        O automático compara, mês a mês, o pró-labore necessário para manter a folha no ritmo de 28% da receita com a diferença de imposto entre
+        os anexos, e só complementa quando compensa. O pró-labore a mais vira renda das sócias, com INSS e imposto de renda na pessoa física,
+        que não entram nesta conta.
       </p>
-      <div className="mt-3 flex gap-2 text-xs">
-        <button
-          onClick={() => onDecidir("anexo_v")}
-          className={`rounded-md px-3 py-1.5 ${decisao === "anexo_v" ? "bg-wine-deep text-white" : "border border-border bg-surface"}`}
-        >
-          Aceitar o Anexo V
-        </button>
-        <button
-          onClick={() => onDecidir("complementar")}
-          className={`rounded-md px-3 py-1.5 ${decisao === "complementar" ? "bg-wine-deep text-white" : "border border-border bg-surface"}`}
-        >
-          Complementar o pró-labore e manter o Anexo III
-        </button>
+      <div className="mt-3 flex flex-wrap gap-2 text-xs">
+        {(["automatico", "anexo_v", "complementar"] as DecisaoR[]).map((d) => (
+          <button
+            key={d}
+            onClick={() => onDecidir(d)}
+            className={`rounded-md px-3 py-1.5 ${decisao === d ? "bg-wine-deep text-white" : "border border-border bg-surface"}`}
+          >
+            {d === "automatico" ? "Automático" : d === "anexo_v" ? "Aceitar o Anexo V" : "Complementar sempre"}
+          </button>
+        ))}
         <span className="self-center text-text-muted">
-          {pendente
-            ? "Salve o plano para gravar a decisão."
-            : `Decisão gravada: ${decisao === "complementar" ? "complementar o pró-labore e manter o Anexo III" : "aceitar o Anexo V"}. A comparação fica aqui para revisar quando quiser.`}
+          {pendente ? "Salve o plano para gravar a decisão." : `Decisão gravada: ${NOME_DECISAO[decisao]}.`}
         </span>
       </div>
     </section>

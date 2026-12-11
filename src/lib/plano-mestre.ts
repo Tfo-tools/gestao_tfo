@@ -32,7 +32,8 @@ export type Direcionador =
   | "equipe_vendas"
   | "vendas_consultoria"
   | "vendas_diretas"
-  | "receita_produto";
+  | "receita_produto"
+  | "receita_liquida";
 
 export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$" | "un" | "h" }[] = [
   { value: "receita", label: "Receita total do mês", unidade: "R$" },
@@ -49,6 +50,7 @@ export const DIRECIONADORES: { value: Direcionador; label: string; unidade: "R$"
   { value: "vendas_consultoria", label: "Vendas com consultoria no mês", unidade: "un" },
   { value: "vendas_diretas", label: "Vendas diretas de assinatura no mês", unidade: "un" },
   { value: "receita_produto", label: "Receita do produto (mensalidades + implementações)", unidade: "R$" },
+  { value: "receita_liquida", label: "Receita líquida do mês (receita − impostos)", unidade: "R$" },
 ];
 
 export type Comportamento =
@@ -63,7 +65,8 @@ export type Comportamento =
   | "percentual_faixas"
   | "pessoas"
   | "anual_provisionado"
-  | "manual";
+  | "manual"
+  | "eventos";
 
 export const COMPORTAMENTOS: { value: Comportamento; label: string; ajuda: string }[] = [
   { value: "fixo", label: "Fixo", ajuda: "Mesmo valor todo mês, com reajuste anual opcional." },
@@ -104,6 +107,12 @@ export const COMPORTAMENTOS: { value: Comportamento; label: string; ajuda: strin
   },
   { value: "manual", label: "Lançado mês a mês", ajuda: "Você lança o valor de cada mês que tiver gasto previsto." },
   {
+    value: "eventos",
+    label: "Feiras e eventos (tabela)",
+    ajuda:
+      "Uma linha por evento: inscrição, estande, patrocínio, material e a viagem. O total do ano é provisionado em 12 partes iguais. Passagem vai para 2.3.7; hospedagem e alimentação para 2.3.8.",
+  },
+  {
     value: "fator_r",
     label: "Pró-labore pelo Fator R",
     ajuda: "Pró-labore mínimo para a folha dos últimos 12 meses chegar ao alvo (28%) da receita — mantém a empresa no Anexo III do Simples.",
@@ -139,7 +148,137 @@ export type ParametrosRegra = {
   pessoas?: PessoaRegra[]; // pessoas: valor de cada pessoa por período ("AAAA-MM")
   anuais?: Record<string, number>; // anual_provisionado: ano "AAAA" -> valor do ano (1/12 por mês)
   mensal?: Record<string, number>; // manual: "AAAA-MM" -> valor
+  eventos?: EventoPlano[]; // eventos: tabela de feiras
+  /** Valores da regra em dólar: convertidos pelo câmbio do Focus do ano, spread do cartão e IOF. */
+  moeda?: "brl" | "usd";
+  /** Cartão usado para pagar (define o spread); sem cartão, vale o spread médio dos lançamentos. */
+  meio_pagamento_id?: string | null;
+  /** Não reajusta pela inflação (contrato com valor travado). */
+  sem_reajuste?: boolean;
 };
+
+/** Um evento planejado (feira, congresso): o que é da feira fica em 2.1.8; a viagem, nas contas dela. */
+export type EventoPlano = {
+  nome: string;
+  data: string; // "AAAA-MM"
+  inscricao?: number;
+  estande?: number;
+  patrocinio?: number;
+  material?: number;
+  outros?: number;
+  passagem?: number; // 2.3.7
+  hospedagem?: number; // 2.3.8
+  alimentacao?: number; // 2.3.8
+  obs?: string;
+};
+
+export const CONTA_LOCOMOCAO = "2.3.7";
+export const CONTA_HOSPEDAGEM = "2.3.8";
+
+/** Partes de um evento: o que fica na feira (2.1.8) e o que vai para a viagem. */
+export function partesEvento(e: EventoPlano): { feira: number; locomocao: number; hospedagem: number; total: number } {
+  const feira = (e.inscricao ?? 0) + (e.estande ?? 0) + (e.patrocinio ?? 0) + (e.material ?? 0) + (e.outros ?? 0);
+  const locomocao = e.passagem ?? 0;
+  const hospedagem = (e.hospedagem ?? 0) + (e.alimentacao ?? 0);
+  return { feira, locomocao, hospedagem, total: feira + locomocao + hospedagem };
+}
+
+/** Provisão do mês: soma dos eventos do ano ÷ 12 (realiza no mês do evento, provisiona no ano todo). */
+export function provisaoEventos(eventos: EventoPlano[] | undefined, mes: string) {
+  const ano = mes.slice(0, 4);
+  const out = { feira: 0, locomocao: 0, hospedagem: 0 };
+  for (const e of eventos ?? []) {
+    if (!e.data || e.data.slice(0, 4) !== ano) continue;
+    const p = partesEvento(e);
+    out.feira += p.feira / 12;
+    out.locomocao += p.locomocao / 12;
+    out.hospedagem += p.hospedagem / 12;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Índices (Focus): inflação e câmbio
+// ---------------------------------------------------------------------------------------------
+
+/** Projeções do Boletim Focus guardadas no plano, com a data do boletim usado. */
+export type Indices = {
+  fonte: string;
+  data_referencia: string; // "AAAA-MM-DD" do boletim
+  atualizado_em?: string; // quando foi aplicado ao plano
+  ipca: Record<string, number>; // "2027" -> 0.0532
+  cambio: Record<string, number>; // "2027" -> 5.50 (R$/US$)
+  iof_cambio: number; // 0.035 (compra internacional no cartão)
+  spread_padrao: number; // spread do cartão quando não há lançamento em dólar para medir
+};
+
+/** Focus com dados de 04/12/2026 (boletim publicado em 07/12/2026), medianas do Banco Central. */
+export const FOCUS_07_12_2026: Indices = {
+  fonte: "Boletim Focus — Banco Central (Expectativas de Mercado, mediana)",
+  data_referencia: "2026-12-04",
+  ipca: { "2026": 0.05182, "2027": 0.05316, "2028": 0.04022, "2029": 0.04, "2030": 0.04 },
+  cambio: { "2026": 5.6, "2027": 5.5, "2028": 5.59, "2029": 5.6, "2030": 5.6 },
+  iof_cambio: 0.035,
+  spread_padrao: 0.051,
+};
+
+/** Valor da série no ano; depois do último ano projetado repete o último (antes do primeiro, o primeiro). */
+export function indiceAno(serie: Record<string, number> | undefined, ano: number): number | null {
+  const anos = Object.keys(serie ?? {})
+    .map(Number)
+    .filter((a) => Number.isFinite(a))
+    .sort((a, b) => a - b);
+  if (!serie || anos.length === 0) return null;
+  if (serie[String(ano)] != null) return serie[String(ano)];
+  return ano > anos[anos.length - 1] ? serie[String(anos[anos.length - 1])] : serie[String(anos[0])];
+}
+
+/** IPCA dos 12 meses que terminam no mês, montado com as projeções anuais (parte de cada ano). */
+export function ipca12m(ind: Indices, mes: string): number {
+  const [a, m] = mes.split("-").map(Number);
+  const atual = indiceAno(ind.ipca, a) ?? 0;
+  const anterior = indiceAno(ind.ipca, a - 1) ?? atual;
+  return Math.pow(1 + atual, m / 12) * Math.pow(1 + anterior, (12 - m) / 12) - 1;
+}
+
+/** Reajustes acumulados a cada aniversário de `desde` até `mes` (pelo IPCA de 12 meses). */
+export function fatorAniversarios(ind: Indices, desde: string, mes: string): number {
+  const k = mesIndex(desde, mes);
+  let f = 1;
+  for (let ano = 1; ano * 12 <= k; ano++) f *= 1 + ipca12m(ind, mesDoIndex(desde, ano * 12));
+  return f;
+}
+
+/** Reajustes de janeiro acumulados depois de `desde` (sem contar o próprio mês) até `mes`. */
+export function fatorJaneiros(ind: Indices, desde: string, mes: string): number {
+  let f = 1;
+  const [a0] = desde.split("-").map(Number);
+  const [a1] = mes.split("-").map(Number);
+  for (let a = a0 + 1; a <= a1; a++) {
+    const jan = `${a}-01`;
+    if (jan > desde && jan <= mes) f *= 1 + ipca12m(ind, jan);
+  }
+  return f;
+}
+
+/** Contexto de conversão e reajuste usado pelas regras. */
+export type ContextoRegras = {
+  indices: Indices | null;
+  custosPelaInflacao: boolean;
+  inicioPlano: string;
+  /** Spread medido por cartão (meio de pagamento) e o médio de todos os lançamentos em dólar. */
+  spreadPorMeio: Record<string, number>;
+  spreadMedio: number | null;
+};
+
+/** R$ por US$ no mês, já com spread do cartão e IOF. */
+export function cambioEfetivo(ctx: ContextoRegras, mes: string, meioId?: string | null): number {
+  const ind = ctx.indices;
+  if (!ind) return 0;
+  const dolar = indiceAno(ind.cambio, Number(mes.slice(0, 4))) ?? 0;
+  const spread = (meioId ? ctx.spreadPorMeio[meioId] : undefined) ?? ctx.spreadMedio ?? ind.spread_padrao ?? 0;
+  return dolar * (1 + spread) * (1 + (ind.iof_cambio ?? 0));
+}
 
 export type GrupoRegra = "estrutura" | "evolucao" | "programa";
 
@@ -161,6 +300,8 @@ export type Regra = {
   conta: string | null;
   /** Por que a linha tem esse valor (obrigatório nas linhas lançadas à mão). */
   justificativa?: string | null;
+  /** Classificação da conta no plano de contas (fixa entra na reserva de caixa). */
+  classificacao?: "fixa" | "variavel" | null;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -279,7 +420,16 @@ export type Premissas = {
   receita_ano_anterior_inicial: number;
   /** Fator R abaixo de 28% no Simples: "anexo_v" aceita o imposto maior; "complementar" soma ao
    * pró-labore o necessário para a folha chegar a 28% da receita dos 12 meses (Anexo III). */
-  fator_r_decisao: "anexo_v" | "complementar";
+  fator_r_decisao: "anexo_v" | "complementar" | "automatico";
+  /** Projeções do Focus usadas no plano (inflação e câmbio), com a data do boletim. */
+  indices: Indices | null;
+  /** Preços: "fixo" usa reajuste_anual_pct para todos; "ipca" reajusta a tabela em janeiro e cada
+   * contrato no aniversário, pelo IPCA projetado. */
+  reajuste_precos: "fixo" | "ipca";
+  /** Custos de valor fixo reajustam pelo IPCA no aniversário da linha (pró-labore em janeiro). */
+  reajuste_custos_ipca: boolean;
+  /** Reserva mínima de caixa em meses de custo fixo; as sócias aportam o que faltar (0 = desligado). */
+  reserva_caixa_meses: number;
 };
 
 export type ConsultoriaPremissas = {
@@ -338,6 +488,10 @@ export const PREMISSAS_PADRAO: Premissas = {
   socias_vendas: 2,
   receita_ano_anterior_inicial: 0,
   fator_r_decisao: "anexo_v",
+  indices: null,
+  reajuste_precos: "fixo",
+  reajuste_custos_ipca: false,
+  reserva_caixa_meses: 0,
   consultoria: {
     ativa: true,
     inicio: "2027-07",
@@ -367,6 +521,7 @@ export function normalizarPremissas(p: Partial<Premissas> | null | undefined): P
     crescimento: { ...base.crescimento, ...(p.crescimento ?? {}) },
     consultoria: { ...base.consultoria, ...(p.consultoria ?? {}) },
     assinatura_direta: { ...base.assinatura_direta, ...(p.assinatura_direta ?? {}) },
+    indices: p.indices ? { ...FOCUS_07_12_2026, ...p.indices } : null,
   };
 }
 
@@ -463,10 +618,20 @@ function ativaNoMes(regra: Regra, mes: string): boolean {
   return true;
 }
 
-function fatorReajuste(regra: Regra, mes: string): number {
-  if (!regra.reajuste_anual_pct || !regra.data_inicio) return 1;
-  const anos = Math.floor(mesIndex(regra.data_inicio.slice(0, 7), mes) / 12);
-  return Math.pow(1 + regra.reajuste_anual_pct, Math.max(0, anos));
+/** Reajuste da regra no mês: % fixo da própria linha, ou IPCA no aniversário da linha (quando o plano
+ * reajusta custos pela inflação). Linhas lançadas por período (cronograma, anual, mês a mês, eventos)
+ * já estão no valor de cada época; linhas em dólar seguem o câmbio. */
+const REAJUSTA_PELA_INFLACAO: Comportamento[] = ["fixo", "escala", "unitario", "capacidade", "piso_percentual"];
+function fatorReajuste(regra: Regra, mes: string, ctx?: ContextoRegras): number {
+  if (regra.parametros?.moeda === "usd" || regra.parametros?.sem_reajuste) return 1;
+  if (regra.reajuste_anual_pct) {
+    if (!regra.data_inicio) return 1;
+    const anos = Math.floor(mesIndex(regra.data_inicio.slice(0, 7), mes) / 12);
+    return Math.pow(1 + regra.reajuste_anual_pct, Math.max(0, anos));
+  }
+  if (!ctx?.custosPelaInflacao || !ctx.indices || !REAJUSTA_PELA_INFLACAO.includes(regra.comportamento)) return 1;
+  const desde = regra.data_inicio ? regra.data_inicio.slice(0, 7) : ctx.inicioPlano;
+  return fatorAniversarios(ctx.indices, desde, mes);
 }
 
 /** Pessoas que uma regra de capacidade pede: inteiras + fração da última (para meio período). */
@@ -495,6 +660,7 @@ export function custoDaRegra(
   mes: string,
   d: Direcionadores,
   fatorR?: { receita12: number; folhaOutras12: number },
+  ctx?: ContextoRegras,
 ): number {
   if (!ativaNoMes(regra, mes)) return 0;
   const p = regra.parametros ?? {};
@@ -521,10 +687,11 @@ export function custoDaRegra(
       break;
     }
     case "piso_percentual": {
-      const piso = valorEscala((p.base_faixas && d[p.base_faixas]) || 0, p.faixas ?? [], p.depois);
+      // O fixo reajusta; o % da receita não.
+      const piso = valorEscala((p.base_faixas && d[p.base_faixas]) || 0, p.faixas ?? [], p.depois) * fatorReajuste(regra, mes, ctx);
       // excedente: só a parte variável (o fixo fica lançado em outra conta).
       v = p.excedente ? Math.max(0, base * (p.percentual ?? 0) - piso) : Math.max(piso, base * (p.percentual ?? 0));
-      break;
+      return v;
     }
     case "percentual_faixas": {
       const faixas = [...(p.faixas_pct ?? [])].sort((a, b) => a.ate - b.ate);
@@ -543,16 +710,23 @@ export function custoDaRegra(
       break;
     }
     case "pessoas": {
+      // Cada valor vale a partir da data dele; com o plano pela inflação, reajusta todo janeiro seguinte.
       v = 0;
+      const inflacao = !!(ctx?.custosPelaInflacao && ctx.indices && !p.sem_reajuste && !regra.reajuste_anual_pct);
       for (const pe of p.pessoas ?? []) {
         if (pe.ate && mes > pe.ate.slice(0, 7)) continue;
         const vigente = [...(pe.valores ?? [])]
           .filter((x) => x.a_partir && x.a_partir.slice(0, 7) <= mes)
           .sort((a, b) => (a.a_partir < b.a_partir ? -1 : 1))
           .pop();
-        v += vigente?.valor ?? 0;
+        if (!vigente) continue;
+        v += vigente.valor * (inflacao ? fatorJaneiros(ctx!.indices!, vigente.a_partir.slice(0, 7), mes) : 1);
       }
-      break;
+      return v * (inflacao ? 1 : fatorReajuste(regra, mes, ctx));
+    }
+    case "eventos": {
+      const pr = provisaoEventos(p.eventos, mes);
+      return pr.feira + pr.locomocao + pr.hospedagem;
     }
     case "anual_provisionado": {
       const anos = Object.keys(p.anuais ?? {}).sort();
@@ -578,7 +752,8 @@ export function custoDaRegra(
       return Math.max(0, v); // pró-labore não reajusta por índice: segue a receita
     }
   }
-  return v * fatorReajuste(regra, mes);
+  if (p.moeda === "usd") return ctx ? v * cambioEfetivo(ctx, mes, p.meio_pagamento_id) : 0;
+  return v * fatorReajuste(regra, mes, ctx);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -647,6 +822,10 @@ export type MesPlano = {
   contrapartidaPor: Record<string, number>; // contrapartida da TFO, por programa
   aportesPor: Record<string, number>; // nome do programa -> aporte do mês
   complementoFatorR: number; // pró-labore somado para manter o Anexo III (quando a decisão é complementar)
+  /** Capital que as sócias colocam no mês para o caixa não ficar abaixo da reserva mínima. */
+  aporteSocias: number;
+  /** Reserva mínima do mês (meses de custo fixo). */
+  reservaCaixa: number;
 };
 
 export type Diluicao = {
@@ -667,6 +846,8 @@ export type ResultadoPlano = {
   mesVale: string | null;
   valeComProgramas: number; // menor caixa já com os aportes dos programas
   totalAportes: number;
+  /** Total que as sócias colocam no horizonte (capital, não é receita). */
+  totalAporteSocias: number;
   diluicoes: Diluicao[];
   breakEven: string | null; // primeiro mês com resultado ≥ 0 que se mantém até o fim
   receitaTotal: number;
@@ -723,13 +904,39 @@ function carteiraDaCoorte(c: Coorte, i: number, duracao: number, p: Premissas): 
   return qtdBase * Math.pow(p.renovacao_anual_pct, renovacoes);
 }
 
+/** Contexto das regras para um plano (para calcular uma linha fora da simulação, ex.: por pessoa). */
+export function contextoRegras(
+  premissas: Partial<Premissas>,
+  cambio: { spreadPorMeio: Record<string, number>; spreadMedio: number | null } = { spreadPorMeio: {}, spreadMedio: null },
+): ContextoRegras {
+  const p = normalizarPremissas(premissas);
+  return {
+    indices: p.indices,
+    custosPelaInflacao: p.reajuste_custos_ipca,
+    inicioPlano: p.inicio,
+    spreadPorMeio: cambio.spreadPorMeio,
+    spreadMedio: cambio.spreadMedio,
+  };
+}
+
 export function simularPlano(
   premissasEntrada: Partial<Premissas>,
   todasRegras: Regra[],
   tributos: ParametrosTributarios = PARAMETROS_TRIBUTARIOS_PADRAO,
   programasAprovados: ProgramaExecucao[] = [],
+  cambio: { spreadPorMeio: Record<string, number>; spreadMedio: number | null } = { spreadPorMeio: {}, spreadMedio: null },
 ): ResultadoPlano {
   const p = normalizarPremissas(premissasEntrada);
+  const ctx = contextoRegras(p, cambio);
+  // Preço de cada contrato: tabela reajustada em janeiro (o que vale na venda) × reajustes nos
+  // aniversários do contrato. No modo "fixo", o % anual vale para todos a partir do início do plano.
+  const precoPelaInflacao = p.reajuste_precos === "ipca" && !!p.indices;
+  const fatorPreco = (inicioCoorte: number, i: number): number => {
+    if (!precoPelaInflacao) return Math.pow(1 + (p.reajuste_anual_pct || 0), Math.floor(i / 12));
+    const venda = mesDoIndex(p.inicio, inicioCoorte);
+    return fatorJaneiros(p.indices!, p.inicio, venda) * fatorAniversarios(p.indices!, venda, mesDoIndex(p.inicio, i));
+  };
+  let aliquotaReferencia = p.imposto.aliquota; // para a receita líquida das regras (mês anterior)
   const n = Math.max(1, Math.min(120, p.horizonte_meses));
   const portesInfo = new Map(
     p.portes.map((po) => {
@@ -793,7 +1000,6 @@ export function simularPlano(
 
   for (let i = 0; i < n; i++) {
     const mes = mesDoIndex(p.inicio, i);
-    const reaj = Math.pow(1 + (p.reajuste_anual_pct || 0), Math.floor(i / 12));
     const fase = faseNoMes(p.fases, p.inicio, i);
     const receita12Anterior = historico.slice(-12).reduce((s, h) => s + h.receita, 0);
 
@@ -878,6 +1084,7 @@ export function simularPlano(
       if (k === 0 && !c.teste) vendasNovas += c.quantidade;
       const duracao = duracaoDe(c);
       const naCarteira = carteiraDaCoorte(c, i, duracao, p);
+      const reaj = fatorPreco(c.inicio, i);
       carteira += naCarteira;
       mrrContratado += naCarteira * info.porte.mensalidade * reaj;
 
@@ -937,6 +1144,7 @@ export function simularPlano(
       vendas_consultoria: vendasConsultoriaMes,
       vendas_diretas: vendasDiretasMes,
       receita_produto: receitaMensalidade + receitaImplantacao,
+      receita_liquida: receita * (1 - aliquotaReferencia),
     };
     d.equipe_vendas = p.socias_vendas + regrasEquipeVendas.reduce((s, r) => s + pessoasDaRegra(r, mes, d), 0);
 
@@ -946,7 +1154,18 @@ export function simularPlano(
     let folhaOutras = 0;
     for (const r of regras) {
       if (r.comportamento === "fator_r") continue;
-      const v = custoDaRegra(r, mes, d);
+      if (r.comportamento === "eventos") {
+        // A feira fica na conta da regra; a viagem vai para locomoção e hospedagem.
+        const pr = ativaNoMes(r, mes) ? provisaoEventos(r.parametros?.eventos, mes) : { feira: 0, locomocao: 0, hospedagem: 0 };
+        porRegra[r.id] = pr.feira;
+        porRegra[`${r.id}|${CONTA_LOCOMOCAO}`] = pr.locomocao;
+        porRegra[`${r.id}|${CONTA_HOSPEDAGEM}`] = pr.hospedagem;
+        custos[linhaDreDoCodigo(r.codigo)] += pr.feira;
+        custos[linhaDreDoCodigo(CONTA_LOCOMOCAO)] += pr.locomocao;
+        custos[linhaDreDoCodigo(CONTA_HOSPEDAGEM)] += pr.hospedagem;
+        continue;
+      }
+      const v = custoDaRegra(r, mes, d, undefined, ctx);
       porRegra[r.id] = v;
       custos[linhaDreDoCodigo(r.codigo)] += v;
       if (r.e_folha) folhaOutras += v;
@@ -957,18 +1176,27 @@ export function simularPlano(
     let folhaFatorR = 0;
     for (const r of regras) {
       if (r.comportamento !== "fator_r") continue;
-      const v = custoDaRegra(r, mes, d, { receita12, folhaOutras12 });
+      const v = custoDaRegra(r, mes, d, { receita12, folhaOutras12 }, ctx);
       porRegra[r.id] = v;
       custos[linhaDreDoCodigo(r.codigo)] += v;
       folhaFatorR += v;
     }
     // Decisão do Fator R: complementar o pró-labore para a folha chegar a 28% da receita dos 12 meses
     // enquanto a empresa está no Simples.
+    // "automatico": complementa só no mês em que manter a folha no ritmo de 28% da receita custa menos
+    // que a diferença de imposto entre o Anexo V e o Anexo III.
     let complementoFatorR = 0;
-    if (p.imposto.modo === "simples" && p.fator_r_decisao === "complementar") {
+    if (p.imposto.modo === "simples" && p.fator_r_decisao !== "anexo_v") {
       const receita12ComEste = receita12 + receita;
       if (receita12ComEste > 0 && receita12ComEste <= LIMITE_SIMPLES_ANUAL) {
         complementoFatorR = Math.max(0, 0.28 * receita12ComEste - (folhaOutras12 + folhaFatorR));
+        if (complementoFatorR > 0 && p.fator_r_decisao === "automatico") {
+          const folha12Atual = folhaOutras12 + folhaFatorR;
+          const impostoV = calcularImpostoSimples(receita, receita12ComEste, folha12Atual / receita12ComEste).impostoMensal;
+          const impostoIII = calcularImpostoSimples(receita, receita12ComEste, 0.28).impostoMensal;
+          const custoNoRitmo = Math.max(0, 0.28 * receita - (folhaOutras + folhaFatorR));
+          if (custoNoRitmo + impostoIII >= impostoV) complementoFatorR = 0;
+        }
         if (complementoFatorR > 0) {
           porRegra.__complemento_fator_r = complementoFatorR;
           custos.ga += complementoFatorR;
@@ -1020,6 +1248,21 @@ export function simularPlano(
     const aportes = aportesPorMes[i];
     caixaSemProgramas += resultado;
     caixa += resultado + aportes;
+    if (receita > 0) aliquotaReferencia = aliquota;
+
+    // Reserva mínima: meses de custo fixo (contas classificadas como fixas no plano de contas). O que
+    // faltar para o caixa chegar nela entra como capital das sócias.
+    let reservaCaixa = 0;
+    let aporteSocias = 0;
+    if (p.reserva_caixa_meses > 0) {
+      const custoFixo =
+        regras.filter((r) => r.classificacao === "fixa").reduce((s, r) => s + (porRegra[r.id] ?? 0), 0) + complementoFatorR;
+      reservaCaixa = p.reserva_caixa_meses * custoFixo;
+      if (caixa < reservaCaixa) {
+        aporteSocias = reservaCaixa - caixa;
+        caixa += aporteSocias;
+      }
+    }
 
     meses.push({
       mes,
@@ -1057,6 +1300,8 @@ export function simularPlano(
       contrapartidaPor,
       aportesPor: aportesPorNome[i],
       complementoFatorR,
+      aporteSocias,
+      reservaCaixa,
     });
     carteiraAnterior = carteira;
     mrrContratadoAnterior = mrrContratado;
@@ -1096,6 +1341,7 @@ export function simularPlano(
     mesVale,
     valeComProgramas,
     totalAportes: aportesPorMes.reduce((a, b) => a + b, 0),
+    totalAporteSocias: meses.reduce((s, m) => s + m.aporteSocias, 0),
     diluicoes,
     breakEven,
     receitaTotal: meses.reduce((s, m) => s + m.receita, 0),
@@ -1197,6 +1443,7 @@ export type IndicadorAno = {
   burnMultiple: number | null;
   margemBruta: number | null; // sobre a receita líquida
   ebitda: number;
+  aporteSocias: number;
 };
 
 function crescimentoMedio(inicio: number, fim: number, meses: number): number | null {
@@ -1238,6 +1485,7 @@ export function indicadoresPorAno(r: ResultadoPlano): IndicadorAno[] {
       burnMultiple: burn(fatia, antes?.receitaMensalidade ?? 0),
       margemBruta: margemBrutaDe(fatia),
       ebitda: fatia.reduce((s, x) => s + x.resultado, 0),
+      aporteSocias: fatia.reduce((s, x) => s + x.aporteSocias, 0),
     });
   }
   return out;
