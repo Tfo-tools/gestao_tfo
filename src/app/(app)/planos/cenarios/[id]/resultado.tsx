@@ -113,6 +113,7 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
     { rotulo: "Consultorias dos consultores em andamento (máximo)", valor: (c) => num(Math.max(...c.meses.map((m) => m.consultoriasParceiros))) },
     { rotulo: "Consultores licenciados (fim)", valor: (c) => num(ultimoCol(c, (m) => m.consultoresAtivos)) },
     { rotulo: "Consultores que entram", valor: (c) => num(somaCol(c, (m) => m.consultoresNovos)) },
+    { rotulo: "Closer contratado (fim)", valor: (c) => (ultimoCol(c, (m) => m.closerAtivo) ? "sim" : "—") },
     { rotulo: "Regime de imposto (fim)", valor: (c) => REGIME[ultimoCol(c, (m) => m.regime)] },
     {
       rotulo: "Fator R (folha ÷ receita, 12 meses)",

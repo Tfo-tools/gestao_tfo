@@ -320,6 +320,21 @@ export function VendasEditor({ id, premissasIniciais, regras, produto, tributos,
                 />
                 no projeto acompanhado, o consultor recebe 1/3 da consultoria (sem a implantação)
               </label>
+              <div className="flex flex-wrap items-center gap-2">
+                Comissão sobre a mensalidade, pela carteira ativa do consultor:
+                {p.canal.comissao_faixas.map((f, i) => (
+                  <span key={i} className="flex items-center gap-1">
+                    {i === 0 ? "até" : `de ${p.canal.comissao_faixas[i - 1].ate + 1} a`}
+                    {i < p.canal.comissao_faixas.length - 1 ? (
+                      <CampoNumero valor={f.ate} onChange={(v) => mudar((d) => void (d.canal.comissao_faixas[i].ate = v))} largura="w-12" />
+                    ) : (
+                      <span>mais</span>
+                    )}
+                    clientes:
+                    <CampoPct valor={f.pct} onChange={(v) => mudar((d) => void (d.canal.comissao_faixas[i].pct = v))} largura="w-16" />
+                  </span>
+                ))}
+              </div>
             </>
           )}
         </div>
@@ -328,6 +343,31 @@ export function VendasEditor({ id, premissasIniciais, regras, produto, tributos,
           consultor entra quando as consultorias dos atuais passam da capacidade deles. A consultoria do consultor usa o mesmo valor-hora da
           TFO, sem a implantação, que o cliente paga à TFO.
         </p>
+      </Secao>
+
+      <Secao
+        titulo="Closer"
+        ajuda="O closer é contratado quando a consultoria passa da parte combinada do tempo das sócias. As linhas marcadas com o gatilho do closer (salário em 2.1.4 e comissões em 2.1.5.2) só começam nesse mês."
+      >
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px]">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={p.closer.automatico} onChange={(e) => mudar((d) => void (d.closer.automatico = e.target.checked))} />
+            contratar o closer pelo tempo das sócias
+          </label>
+          {p.closer.automatico && (
+            <>
+              <label className="flex items-center gap-2">
+                quando a consultoria passar de
+                <CampoPct valor={p.closer.tempo_pct} onChange={(v) => mudar((d) => void (d.closer.tempo_pct = v))} />
+                do tempo
+              </label>
+              <label className="flex items-center gap-2">
+                Horas das sócias por mês
+                <CampoNumero valor={p.closer.horas_mes_socias} onChange={(v) => mudar((d) => void (d.closer.horas_mes_socias = v))} largura="w-16" sufixo="h" />
+              </label>
+            </>
+          )}
+        </div>
       </Secao>
 
       <Secao

@@ -64,7 +64,7 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
     codigo === "2.3.1"
       ? (m: (typeof r.meses)[number]) => m.complementoFatorR
       : codigo === "2.1.5.3"
-        ? (m: (typeof r.meses)[number]) => m.repasseParceiros
+        ? (m: (typeof r.meses)[number]) => m.repasseParceiros + m.comissaoParceiros
         : null;
 
   const valorRegra = (id: string) => (c: (typeof colunas)[number]) => somaCol(c, (m) => m.porRegra[id] ?? 0);
@@ -229,7 +229,8 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
                                       </>
                                     ) : (
                                       <>
-                                        Repasse do projeto acompanhado (1/3 da consultoria) <span className="text-[10.5px]">(canal de consultores, em Vendas)</span>
+                                        Comissão escalonada dos consultores e repasse do projeto acompanhado{" "}
+                                        <span className="text-[10.5px]">(configurados no canal de consultores, em Vendas)</span>
                                       </>
                                     )}
                                   </td>

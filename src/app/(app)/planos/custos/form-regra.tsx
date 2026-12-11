@@ -504,6 +504,10 @@ export function FormRegra({
           <input type="checkbox" checked={f.ativo} onChange={(e) => setF({ ...f, ativo: e.target.checked })} />
           Ativa
         </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={p.gatilho === "closer"} onChange={(e) => setP({ gatilho: e.target.checked ? "closer" : undefined })} />
+          Só começa quando o closer é contratado
+        </label>
         {erro && <span className="text-xs text-danger">{erro}</span>}
         <div className="ml-auto flex gap-2">
           {f.id && (

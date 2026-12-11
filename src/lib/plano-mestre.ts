@@ -159,6 +159,8 @@ export type ParametrosRegra = {
   meio_pagamento_id?: string | null;
   /** Não reajusta pela inflação (contrato com valor travado). */
   sem_reajuste?: boolean;
+  /** "closer": a linha só começa quando o closer é contratado (gatilho do tempo das sócias). */
+  gatilho?: "closer";
 };
 
 /** Um evento planejado (feira, congresso): o que é da feira fica em 2.1.8; a viagem, nas contas dela. */
@@ -420,6 +422,7 @@ export type Premissas = {
   assinatura_direta: AssinaturaDireta;
   /** Consultores licenciados: toda assinatura direta é vendida e implantada por um consultor. */
   canal: CanalConsultores;
+  closer: GatilhoCloser;
   /** Sócias que vendem sem equipe (contam como usuárias de CRM). */
   socias_vendas: number;
   /** Receita média mensal do ano anterior ao início do plano (para regras com revisão anual). */
@@ -458,6 +461,15 @@ export type CanalConsultores = {
   consultorias_por_consultor: number; // consultorias simultâneas que cada consultor atende
   /** No projeto acompanhado, o consultor recebe 1/3 da consultoria (sem a implantação). */
   repasse_projeto_compartilhado: boolean;
+  /** Comissão sobre a mensalidade, escalonada pela carteira ativa média de cada consultor. */
+  comissao_faixas: { ate: number; pct: number }[];
+};
+
+/** Closer contratado quando a consultoria passa de uma parte do tempo das sócias. */
+export type GatilhoCloser = {
+  automatico: boolean;
+  tempo_pct: number; // 0.5 = metade do tempo
+  horas_mes_socias: number; // 320 h = 2 sócias × 160 h
 };
 
 export type AssinaturaDireta = {
@@ -528,7 +540,13 @@ export const PREMISSAS_PADRAO: Premissas = {
     royalty_pct: 0.1,
     consultorias_por_consultor: 4,
     repasse_projeto_compartilhado: true,
+    comissao_faixas: [
+      { ate: 9, pct: 0.05 },
+      { ate: 19, pct: 0.075 },
+      { ate: 999999, pct: 0.1 },
+    ],
   },
+  closer: { automatico: false, tempo_pct: 0.5, horas_mes_socias: 320 },
 };
 
 /** Completa premissas salvas com os padrões (campos novos não quebram planos antigos). */
@@ -550,6 +568,7 @@ export function normalizarPremissas(p: Partial<Premissas> | null | undefined): P
     consultoria: { ...base.consultoria, ...(p.consultoria ?? {}) },
     assinatura_direta: { ...base.assinatura_direta, ...(p.assinatura_direta ?? {}) },
     canal: { ...base.canal, ...(p.canal ?? {}) },
+    closer: { ...base.closer, ...(p.closer ?? {}) },
     indices: p.indices ? { ...FOCUS_07_12_2026, ...p.indices } : null,
   };
 }
@@ -864,6 +883,9 @@ export type MesPlano = {
   receitaRoyalties: number;
   receitaFranquias: number;
   repasseParceiros: number; // 1/3 do projeto acompanhado
+  comissaoParceiros: number; // comissão escalonada sobre a mensalidade dos clientes dos consultores
+  clientesParceiros: number;
+  closerAtivo: boolean;
 };
 
 export type Diluicao = {
@@ -999,6 +1021,7 @@ export function simularPlano(
     return fatorJaneiros(p.indices!, p.inicio, venda) * fatorAniversarios(p.indices!, venda, mesDoIndex(p.inicio, i));
   };
   let aliquotaReferencia = p.imposto.aliquota; // para a receita líquida das regras (mês anterior)
+  let closerInicio: number | null = null;
   const n = Math.max(1, Math.min(120, p.horizonte_meses));
   const portesInfo = new Map(
     p.portes.map((po) => {
@@ -1139,6 +1162,7 @@ export function simularPlano(
     let consultoriasParceiros = 0;
     let receitaRoyalties = 0;
     let receitaMensalidadeParceiros = 0;
+    let clientesParceiros = 0;
     let vendasNovas = 0;
     let carteira = 0;
     let mrrContratado = 0;
@@ -1200,7 +1224,10 @@ export function simularPlano(
       clientesAtivos += ativos;
       receitaMensalidade += ativos * mensalidadeDe(c.porte) * reaj;
       if (mesesDeContrato < 12 && !c.teste) receitaMensalidadeAno1 += ativos * mensalidadeDe(c.porte) * reaj;
-      if (c.direta && p.canal.ativo) receitaMensalidadeParceiros += ativos * mensalidadeDe(c.porte) * reaj;
+      if (c.direta && p.canal.ativo) {
+        receitaMensalidadeParceiros += ativos * mensalidadeDe(c.porte) * reaj;
+        clientesParceiros += ativos;
+      }
     }
 
     // Consultores: taxa de franquia na entrada (em parcelas) e repasse de 1/3 do projeto acompanhado.
@@ -1248,6 +1275,10 @@ export function simularPlano(
     };
     d.equipe_vendas = p.socias_vendas + regrasEquipeVendas.reduce((s, r) => s + pessoasDaRegra(r, mes, d), 0);
 
+    // Closer: contratado no mês em que a consultoria passa da parte combinada do tempo das sócias.
+    if (p.closer.automatico && closerInicio === null && horas >= p.closer.tempo_pct * p.closer.horas_mes_socias - 1e-9) closerInicio = i;
+    const closerAtivo = closerInicio !== null && i >= closerInicio;
+
     // Primeiro as regras que não são pró-labore pelo Fator R (a folha delas entra no cálculo).
     const porRegra: Record<string, number> = {};
     const custos: Record<LinhaDre, number> = { csp: 0, sm: 0, pd: 0, ga: 0, marca: 0, outros: 0 };
@@ -1265,7 +1296,7 @@ export function simularPlano(
         custos[linhaDreDoCodigo(CONTA_HOSPEDAGEM)] += pr.hospedagem;
         continue;
       }
-      const v = custoDaRegra(r, mes, d, undefined, ctx);
+      const v = r.parametros?.gatilho === "closer" && !closerAtivo ? 0 : custoDaRegra(r, mes, d, undefined, ctx);
       porRegra[r.id] = v;
       custos[linhaDreDoCodigo(r.codigo)] += v;
       if (r.e_folha) folhaOutras += v;
@@ -1323,6 +1354,17 @@ export function simularPlano(
     if (repasseParceiros > 0) {
       porRegra.__repasse_parceiros = repasseParceiros;
       custos.sm += repasseParceiros;
+    }
+    // Comissão dos consultores: faixa pela carteira média de quem já atende sozinho.
+    let comissaoParceiros = 0;
+    if (p.canal.ativo && receitaMensalidadeParceiros > 0) {
+      const atendendo = Math.max(1, entradas.filter((e) => e + p.canal.antecedencia_meses <= i).length);
+      const media = clientesParceiros / atendendo;
+      const faixas = [...p.canal.comissao_faixas].sort((a, b) => a.ate - b.ate);
+      const f = faixas.find((x) => media <= x.ate) ?? faixas[faixas.length - 1];
+      comissaoParceiros = receitaMensalidadeParceiros * (f?.pct ?? 0);
+      porRegra.__comissao_parceiros = comissaoParceiros;
+      custos.sm += comissaoParceiros;
     }
     const custoTotal = Object.values(custos).reduce((s, x) => s + x, 0);
 
@@ -1413,6 +1455,9 @@ export function simularPlano(
       receitaRoyalties,
       receitaFranquias,
       repasseParceiros,
+      comissaoParceiros,
+      clientesParceiros,
+      closerAtivo,
     });
     carteiraAnterior = carteira;
     mrrContratadoAnterior = mrrContratado;
