@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { CONVERSAO_WOW, type TipoPrograma } from "@/lib/plano-mestre";
 import { faltasParaGerar, normalizarRegras, type RegrasPrograma } from "@/lib/captacao";
 import { CampoNumero, CampoPct, CampoPctOpcional } from "../planos/campos";
@@ -61,6 +61,19 @@ export function RegrasProgramaSection({
       if (res.error) return setMsg(res.error);
       if (res.planoId) router.push(`/planos/cenarios/${res.planoId}`);
     });
+  // Salva sozinho 800 ms depois da última alteração (o "Novo plano" lê o que está gravado).
+  const ultimo = useRef(r);
+  useEffect(() => {
+    if (!sujo) return;
+    ultimo.current = r;
+    const t = setTimeout(async () => {
+      setMsg("Salvando…");
+      const res = await salvarRegrasPrograma(programa.id, ultimo.current);
+      setMsg(res.error ?? "Regras salvas.");
+      if (!res.error && ultimo.current === r) setSujo(false);
+    }, 800);
+    return () => clearTimeout(t);
+  }, [r, sujo, programa.id]);
   const faltas = faltasParaGerar(r);
   const cresc = fases.map((_, i) => r.crescimento_fases?.[i] ?? null);
 

@@ -514,9 +514,11 @@ export async function salvarRegrasPrograma(id: string, regras: RegrasPrograma): 
  * conversão do mútuo, horizonte, linhas de evolução e crescimento com o programa). */
 export async function gerarPlanoDoPrograma(id: string): Promise<{ error: string | null; planoId?: string }> {
   const supabase = await createClient();
-  const { data: programa } = await supabase.from("programas_investimento").select("id, nome, tipo, regras").eq("id", id).single();
+  const { data: programa } = await supabase.from("programas_investimento").select("id, nome, tipo, regras, valor_proposto, valor_total").eq("id", id).single();
   if (!programa) return { error: "Programa não encontrado." };
   const regras = normalizarRegras(programa.regras as Partial<RegrasPrograma>, programa.tipo);
+    // Sem valor nas regras, usa o valor proposto ou aprovado do programa.
+    if (!regras.valor_planejado) regras.valor_planejado = Number(programa.valor_proposto ?? programa.valor_total) || null;
   const faltas = faltasParaGerar(regras);
   if (faltas.length) return { error: `Preencha nas regras do programa: ${faltas.join(", ")}.` };
   const { data: base } = await supabase.from("pm_planos").select("id, premissas").eq("is_base", true).maybeSingle();

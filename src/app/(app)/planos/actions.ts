@@ -27,9 +27,11 @@ export async function criarPlano(_prev: AcaoEstado, formData: FormData): Promise
   // Associado a uma captação: aplica as regras do programa (parcelas, conversão, horizonte, evolução, crescimento).
   const programaId = String(formData.get("programa_id") || "") || null;
   if (programaId) {
-    const { data: prog } = await supabase.from("programas_investimento").select("id, nome, tipo, regras").eq("id", programaId).single();
+    const { data: prog } = await supabase.from("programas_investimento").select("id, nome, tipo, regras, valor_proposto, valor_total").eq("id", programaId).single();
     if (!prog) return { error: "Captação não encontrada." };
     const regras = normalizarRegras(prog.regras as Partial<RegrasPrograma>, prog.tipo);
+    // Sem valor nas regras, usa o valor proposto ou aprovado do programa.
+    if (!regras.valor_planejado) regras.valor_planejado = Number(prog.valor_proposto ?? prog.valor_total) || null;
     const faltas = faltasParaGerar(regras);
     if (faltas.length) return { error: `Em Captações, preencha nas regras de ${prog.nome}: ${faltas.join(", ")}.` };
     premissas = premissasDoPrograma(premissas, { id: prog.id, nome: prog.nome }, regras);
