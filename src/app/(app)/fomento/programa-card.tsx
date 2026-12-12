@@ -173,7 +173,11 @@ export function ProgramaCard({
         </div>
       </div>
 
-      <RegrasProgramaSection programa={programa} planos={planosDoPrograma} fases={fasesMaturidade} />
+      {/* Regras para gerar o plano só enquanto o programa está em preparação ou negociação:
+          programa aprovado ou em execução não é editado por aqui. */}
+      {["em_preparacao", "inscrito", "em_negociacao"].includes(programa.status) && (
+        <RegrasProgramaSection programa={programa} planos={planosDoPrograma} fases={fasesMaturidade} />
+      )}
 
       {programa.valor_total == null && programa.valor_proposto != null ? (
         <div className="mb-4 rounded-lg border border-dashed border-cream-deep bg-cream/30 p-3">
