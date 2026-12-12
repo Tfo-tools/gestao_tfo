@@ -106,6 +106,8 @@ export function premissasDoPrograma(
     ...(regras.instrumento === "equity" && regras.valuation_pre ? { valuation_pre: regras.valuation_pre } : {}),
   };
   p.programas = [...(p.programas ?? []).filter((x) => x.programa_id !== programa.id), prog];
+  // Reserva de caixa só a partir da 1ª parcela do programa (decisão das sócias, 12/12/2026).
+  if (valor > 0) p.reserva_caixa_inicio = inicio;
   if (regras.horizonte_meses && regras.horizonte_meses > 0) p.horizonte_meses = Math.round(regras.horizonte_meses);
   if (regras.incluir_evolucao) p.incluir_evolucao = true;
   if (regras.crescimento_fases?.some((x) => x != null)) {

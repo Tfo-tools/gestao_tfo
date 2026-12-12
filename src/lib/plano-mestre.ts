@@ -441,6 +441,8 @@ export type Premissas = {
   reajuste_custos_ipca: boolean;
   /** Reserva mínima de caixa em meses de custo fixo; as sócias aportam o que faltar (0 = desligado). */
   reserva_caixa_meses: number;
+  /** Mês ("AAAA-MM") em que a reserva começa; antes dele as sócias só cobrem caixa negativo. Vazio = desde o início. */
+  reserva_caixa_inicio: string | null;
 };
 
 export type ConsultoriaPremissas = {
@@ -560,6 +562,7 @@ export const PREMISSAS_PADRAO: Premissas = {
   reajuste_precos: "fixo",
   reajuste_custos_ipca: false,
   reserva_caixa_meses: 0,
+  reserva_caixa_inicio: null,
   consultoria: {
     ativa: true,
     inicio: "2027-07",
@@ -1460,7 +1463,7 @@ export function simularPlano(
     if (p.reserva_caixa_meses > 0) {
       const custoFixo =
         regras.filter((r) => r.classificacao === "fixa").reduce((s, r) => s + (porRegra[r.id] ?? 0), 0) + complementoFatorR;
-      reservaCaixa = p.reserva_caixa_meses * custoFixo;
+      reservaCaixa = !p.reserva_caixa_inicio || mes >= p.reserva_caixa_inicio ? p.reserva_caixa_meses * custoFixo : 0;
       if (caixa < reservaCaixa) {
         aporteSocias = reservaCaixa - caixa;
         caixa += aporteSocias;

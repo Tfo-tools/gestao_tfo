@@ -171,9 +171,20 @@ export function PainelIndices({
           Reserva mínima de caixa
           <CampoNumero valor={p.reserva_caixa_meses} onChange={(v) => mudar((d) => void (d.reserva_caixa_meses = Math.max(0, v)))} largura="w-14" sufixo="mês(es) de custo fixo" />
         </label>
+        <label className="flex items-center gap-2">
+          a partir de
+          <input
+            type="month"
+            className="input !py-1.5 w-[150px]"
+            value={p.reserva_caixa_inicio ?? ""}
+            onChange={(e) => mudar((d) => void (d.reserva_caixa_inicio = e.target.value || null))}
+          />
+          <span className="text-[11px] text-text-faint">(vazio = desde o início)</span>
+        </label>
       </div>
       <p className="mt-1 text-[11px] text-text-faint">
-        Quando o caixa fica abaixo da reserva, o plano lança o que falta como aporte das sócias (capital). Custo fixo: contas classificadas como fixas no
+        Quando o caixa fica abaixo da reserva, o plano lança o que falta como aporte das sócias (capital). Antes do mês de início, a reserva é zero e
+        as sócias só cobrem o caixa negativo. Custo fixo: contas classificadas como fixas no
         plano de contas.
       </p>
     </div>

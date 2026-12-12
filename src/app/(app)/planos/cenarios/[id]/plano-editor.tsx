@@ -150,7 +150,7 @@ export function PlanoEditor({
           valor={r.totalAporteSocias > 0 ? brl(r.totalAporteSocias) : r.valeCaixa < 0 ? brl(-r.valeCaixa) : "não há"}
           nota={
             r.totalAporteSocias > 0
-              ? `com reserva de ${num(p.reserva_caixa_meses)} mês(es) de custo fixo`
+              ? `com reserva de ${num(p.reserva_caixa_meses)} mês(es) de custo fixo${p.reserva_caixa_inicio ? ` a partir de ${rotuloMes(p.reserva_caixa_inicio)}` : ""}`
               : r.mesVale
                 ? `pior momento em ${rotuloMes(r.mesVale)}`
                 : "o caixa nunca fica negativo"
