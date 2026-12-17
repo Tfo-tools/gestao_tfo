@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { gerarOcorrenciasRotinas, hojeSP } from "@/lib/rotinas";
 import { gerarAcertoMensal } from "@/lib/acertos-socias";
 import { enviarPush } from "@/lib/push";
+import { reconciliarLembretesVencimento } from "@/lib/lembrete-vencimento";
 import { carregarMaes, rotuloTarefa } from "@/lib/agenda-combinada";
 
 function hojeISO(offsetDias = 0) {
@@ -31,6 +32,16 @@ export async function GET(request: NextRequest) {
     await gerarOcorrenciasRotinas(createAdminClient());
   } catch (e) {
     console.error("Rotinas: falha ao gerar ocorrências", e);
+  }
+
+  // Lembretes de vencimento no Google Calendar: garante que toda tarefa com a flag ligada esteja
+  // coerente na agenda compartilhada (cria o que faltou — ex.: flag ligada antes de conectar o
+  // Google, ou prazo mudado em edição em lote; remove o que já ficou feito ou sem prazo). Isolado
+  // pra não derrubar os lembretes push.
+  try {
+    await reconciliarLembretesVencimento(createAdminClient());
+  } catch (e) {
+    console.error("Lembretes de vencimento: falha na varredura", e);
   }
 
   // Acerto mensal entre sócias: 5 dias antes do vencimento do cartão que vence primeiro, uma tarefa

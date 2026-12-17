@@ -159,6 +159,70 @@ export async function cancelarEventoReuniao(googleEventId: string): Promise<void
   });
 }
 
+// ── Lembrete de vencimento de tarefa ──────────────────────────────────────────────────────────
+// Evento curto (09:00–09:30, horário de SP) no dia do prazo, na agenda compartilhada (contato@).
+// "transparent" = marcado como Livre: aparece na agenda e dispara a notificação, mas NÃO conta como
+// horário ocupado no agendamento público (periodosOcupadosGoogle já ignora os transparentes e os de
+// dia inteiro). Sem convidados — é um lembrete, não uma reunião, então não dispara e-mail do Google.
+
+const TZ_SP = "America/Sao_Paulo";
+
+function corpoLembreteVencimento(titulo: string, data: string, descricao?: string) {
+  return {
+    summary: `⏰ Vence: ${titulo}`,
+    description: descricao ?? "Lembrete de vencimento de tarefa — TFO-Gestão.",
+    start: { dateTime: `${data}T09:00:00`, timeZone: TZ_SP },
+    end: { dateTime: `${data}T09:30:00`, timeZone: TZ_SP },
+    transparency: "transparent",
+    reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 0 }] },
+  };
+}
+
+/** Cria o lembrete de vencimento na agenda compartilhada. `data` é o dia do prazo (YYYY-MM-DD).
+ * Devolve o id do evento (pra atualizar/remover depois) ou null se a conta Google ainda não foi
+ * conectada ou se o Google recusou. */
+export async function criarEventoLembreteTarefa(input: { titulo: string; data: string; descricao?: string }): Promise<string | null> {
+  const accessToken = await obterAccessTokenValido(null);
+  if (!accessToken) return null;
+  const resp = await fetch(EVENTS_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(corpoLembreteVencimento(input.titulo, input.data, input.descricao)),
+  });
+  if (!resp.ok) {
+    console.error("Erro ao criar lembrete de vencimento no Google Calendar:", await resp.text());
+    return null;
+  }
+  const evento = (await resp.json()) as { id: string };
+  return evento.id;
+}
+
+/** Atualiza título/data do lembrete. Devolve `"ok"` quando atualizou, `"sumiu"` quando o evento não
+ * existe mais no Google (apagado na mão — quem chama recria) e `"erro"` em falha transitória ou
+ * sem conexão (quem chama NÃO recria, pra não duplicar; a próxima varredura tenta de novo). */
+export async function atualizarEventoLembreteTarefa(
+  eventId: string,
+  input: { titulo: string; data: string; descricao?: string },
+): Promise<"ok" | "sumiu" | "erro"> {
+  const accessToken = await obterAccessTokenValido(null);
+  if (!accessToken) return "erro";
+  const resp = await fetch(`${EVENTS_URL}/${eventId}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(corpoLembreteVencimento(input.titulo, input.data, input.descricao)),
+  });
+  if (resp.ok) return "ok";
+  if (resp.status === 404 || resp.status === 410) return "sumiu";
+  console.error("Erro ao atualizar lembrete de vencimento no Google Calendar:", await resp.text());
+  return "erro";
+}
+
+export async function removerEventoLembreteTarefa(eventId: string): Promise<void> {
+  const accessToken = await obterAccessTokenValido(null);
+  if (!accessToken) return;
+  await fetch(`${EVENTS_URL}/${eventId}`, { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } });
+}
+
 export type EventoGoogle = {
   id: string;
   /** Estável entre a cópia do organizador e a cópia de cada convidado do MESMO evento — ao

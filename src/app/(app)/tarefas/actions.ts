@@ -8,6 +8,7 @@ import { nomeArquivoSeguro } from "@/lib/nome-arquivo-seguro";
 import { gerarOcorrenciasRotinas } from "@/lib/rotinas";
 import { avisoDeQuitacao } from "@/lib/acertos-socias";
 import { enviarPush } from "@/lib/push";
+import { removerLembretesDasTarefas, sincronizarLembreteTarefa } from "@/lib/lembrete-vencimento";
 import { COLUNAS_GRADE, type ColunaGrade } from "./grade-colunas";
 import { LIMITE_ANEXO_MB } from "./limites";
 
@@ -43,6 +44,9 @@ function camposTarefa(fd: FormData) {
     parent_id: opcional(fd, "parent_id"),
     etiquetas: etiquetas(fd),
     participantes: lista(fd, "participantes"),
+    // A flag só é gravada quando o formulário completo foi usado (ele manda o marcador). A edição
+    // compacta de subtarefa não tem o campo — sem o marcador, não mexe no valor atual da coluna.
+    ...(fd.get("avisar_vencimento_presente") === "1" ? { avisar_vencimento: fd.get("avisar_vencimento") === "1" } : {}),
   };
 }
 
@@ -116,6 +120,8 @@ export async function criarTarefa(_prevState: TarefaFormState, formData: FormDat
     );
   }
 
+  await sincronizarLembreteTarefa(supabase, data.id);
+
   revalidatePath("/tarefas");
   return { error: null, success: true };
 }
@@ -143,6 +149,7 @@ export async function atualizarTarefa(_prevState: TarefaFormState, formData: For
   if (error) return { error: "Não foi possível salvar." };
 
   await salvarDependencias(supabase, id, dependencias(formData));
+  await sincronizarLembreteTarefa(supabase, id);
 
   revalidatePath("/tarefas");
   return { error: null, success: true };
@@ -173,6 +180,8 @@ export async function mudarStatusTarefa(id: string, status: string): Promise<{ e
   // reabrir uma concluída recolhe a próxima. Roda na hora, sem esperar o cron.
   if (tarefa?.rotina_id) await gerarOcorrenciasRotinas(supabase);
   if (status === "feito") await avisarQuitacao(supabase, id);
+  // Feita tira o lembrete do Google; reaberta recria.
+  await sincronizarLembreteTarefa(supabase, id);
   revalidatePath("/tarefas");
   revalidatePath("/agenda");
   return { error: null };
@@ -185,6 +194,8 @@ export async function mudarPrazoTarefa(id: string, prazo: string | null): Promis
   const supabase = await createClient();
   const { error } = await supabase.from("tarefas").update({ prazo: valor, updated_at: new Date().toISOString() }).eq("id", id);
   if (error) return { error: "Não foi possível mudar o prazo." };
+  // Prazo novo move o lembrete; prazo vazio o remove.
+  await sincronizarLembreteTarefa(supabase, id);
   revalidatePath("/tarefas");
   revalidatePath("/agenda");
   return { error: null };
@@ -202,6 +213,8 @@ export async function excluirTarefa(id: string): Promise<{ error: string | null 
   if (count && count > 0) {
     return { error: `Esta tarefa tem ${count} arquivo${count === 1 ? "" : "s"} anexado${count === 1 ? "" : "s"} — por segurança não é excluída. Altere a tarefa ou remova os anexos antes.` };
   }
+  // Tira do Google os lembretes da tarefa e das subtarefas antes de apagar as linhas.
+  await removerLembretesDasTarefas(supabase, ids);
   const { error } = await supabase.from("tarefas").delete().eq("id", id);
   if (error) return { error: "Não foi possível excluir." };
   revalidatePath("/tarefas");

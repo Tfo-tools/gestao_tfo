@@ -57,6 +57,7 @@ export function CamposTarefa({
   abrirTudo = false,
   comSubtarefas = false,
   modoSubtarefa = false,
+  googleConectado = true,
 }: {
   tarefa?: Tarefa;
   pessoas: Pessoa[];
@@ -76,6 +77,9 @@ export function CamposTarefa({
   /** Subtarefa é item de checklist da tarefa: título, responsável e prazo opcional (quando o
    * cliente pede data pra uma etapa) — sem projeto, etiqueta ou dependência. */
   modoSubtarefa?: boolean;
+  /** Conexão compartilhada do Google Calendar (contato@). Quando false, o aviso de vencimento
+   * explica que o lembrete só entra na agenda depois de conectar. */
+  googleConectado?: boolean;
 }) {
   const [projetoId, setProjetoId] = useState(tarefa?.projeto_id ?? projetoInicial ?? "");
   const [mais, setMais] = useState(abrirTudo);
@@ -127,6 +131,22 @@ export function CamposTarefa({
       <div>
         <label className={rotulo}>Prazo</label>
         <CampoData name="prazo" defaultValue={tarefa?.prazo ?? null} className="input input-compacto w-full" />
+      </div>
+      {/* Lembrete no Google Calendar: evento no dia do prazo, na agenda da TFO (contato@). O
+          marcador diz à action que este formulário tem o campo — a edição compacta de subtarefa
+          não tem, e sem o marcador o valor atual da coluna não é mexido. */}
+      <div className="col-span-2 flex flex-col gap-0.5">
+        <input type="hidden" name="avisar_vencimento_presente" value="1" />
+        <label className="flex items-center gap-1.5 text-[11px]">
+          <input type="checkbox" name="avisar_vencimento" value="1" defaultChecked={tarefa?.avisar_vencimento ?? false} className="accent-wine" />
+          Avisar no Google Calendar no dia do vencimento
+        </label>
+        {!googleConectado && (
+          <p className="text-[10px] text-amber-700">
+            Google Calendar não conectado — o lembrete entra na agenda assim que você{" "}
+            <a href="/api/google/connect" className="underline">conectar</a>.
+          </p>
+        )}
       </div>
       {fixarProjeto ? (
         <input type="hidden" name="projeto_id" value={projetoId} />

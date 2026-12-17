@@ -40,6 +40,8 @@ export type Tarefa = {
   /** Quem faz junto (profiles.id), além do responsável. */
   participantes: string[];
   ordem: number;
+  /** Liga o lembrete de vencimento no Google Calendar (evento no dia do prazo). */
+  avisar_vencimento: boolean;
   /** Última alteração — o Quadro usa pra mostrar só as feitas recentes. */
   updated_at?: string | null;
 };
