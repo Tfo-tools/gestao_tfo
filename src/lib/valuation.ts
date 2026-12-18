@@ -19,6 +19,9 @@ export type MetodoValuation =
   | "cost_duplicate"
   | "reputacao"
   | "vcm"
+  | "diluicao"
+  | "mutuo_conversivel"
+  | "multiplo_receita"
   | "first_chicago"
   | "dcf"
   | "real_options"
@@ -44,7 +47,10 @@ export const METODOS: Record<MetodoValuation, { rotulo: string; grupo: GrupoMeto
   rfs: { rotulo: "Risk Factor Summation", grupo: "qualitativo", fonte: "Ohio TechAngels / Payne (2011)" },
   cost_duplicate: { rotulo: "Cost-to-Duplicate (piso)", grupo: "qualitativo", fonte: "Yousefi (2024); Montani et al. (2020)" },
   reputacao: { rotulo: "Fator Reputação", grupo: "qualitativo", fonte: "ResearchGate (2024)" },
-  vcm: { rotulo: "Venture Capital Method", grupo: "quantitativo", fonte: "Sahlman / HBS (1987)" },
+  vcm: { rotulo: "Método do Venture Capital (VC)", grupo: "quantitativo", fonte: "Sahlman / HBS (1987)" },
+  diluicao: { rotulo: "Regra da Diluição", grupo: "quantitativo", fonte: "Prática de mercado VC/anjo BR" },
+  mutuo_conversivel: { rotulo: "Mútuo Conversível", grupo: "quantitativo", fonte: "Prática de mercado VC/anjo BR" },
+  multiplo_receita: { rotulo: "Múltiplos de Receita (ARR/MRR)", grupo: "quantitativo", fonte: "Prática de mercado SaaS BR" },
   first_chicago: { rotulo: "First Chicago (cenários)", grupo: "quantitativo", fonte: "Göbel (2016)" },
   dcf: { rotulo: "DCF ajustado (Damodaran)", grupo: "quantitativo", fonte: "Damodaran (2009/2014)" },
   real_options: { rotulo: "Opções Reais (Black-Scholes)", grupo: "quantitativo", fonte: "Göbel (2016); Vernimmen" },
@@ -120,6 +126,33 @@ export const METODO_INFO: Record<MetodoValuation, MetodoInfo> = {
     usoBrasilNota: "É o raciocínio padrão dos fundos de VC.",
     maturidade: "Startups com projeção de tração",
   },
+  diluicao: {
+    descricao:
+      "O caminho mais direto: você diz quanto o investidor aporta e que fatia (%) ele recebe. O valuation pós-aporte sai da conta (aporte ÷ fatia) e o pré-money é o pós menos o aporte. É como a maioria das rodadas iniciais fecha na prática.",
+    fase: "Pré-seed e seed",
+    perfilInvestidor: "Investidor-anjo e fundos seed",
+    usoBrasil: "amplo",
+    usoBrasilNota: "É o padrão de fechamento de rodada inicial no Brasil.",
+    maturidade: "Startups no início, negociando a primeira rodada",
+  },
+  mutuo_conversivel: {
+    descricao:
+      "Comum para evitar discussão longa de valuation no começo: o investidor empresta agora e a dívida vira participação na próxima rodada, usando um teto (cap) e um desconto. O valor de referência é o teto, ou a conversão pelo desconto se a próxima rodada for menor que o teto.",
+    fase: "Pré-seed e seed",
+    perfilInvestidor: "Investidor-anjo e fundos seed",
+    usoBrasil: "amplo",
+    usoBrasilNota: "Muito usado no início para adiar a definição do valuation.",
+    maturidade: "Startups no início, sem base para fechar valuation ainda",
+  },
+  multiplo_receita: {
+    descricao:
+      "Multiplica a receita recorrente anual (ARR, que vem do plano) por um fator do setor. É o método mais comum para startup de tecnologia/SaaS que já fatura de forma recorrente.",
+    fase: "Seed a Série A em diante (precisa já ter receita recorrente)",
+    perfilInvestidor: "Fundos de venture capital",
+    usoBrasil: "amplo",
+    usoBrasilNota: "Padrão para SaaS com tração; o múltiplo oscila com juros e crescimento.",
+    maturidade: "Startups que já têm receita recorrente",
+  },
   first_chicago: {
     descricao:
       "Monta três cenários (pessimista, base, otimista), calcula o valor em cada um e pondera pela probabilidade de cada acontecer.",
@@ -164,33 +197,62 @@ export const ROTULO_USO_BRASIL: Record<UsoBrasil, string> = {
   pouco: "Pouco usado no Brasil",
 };
 
-/** Métodos recomendados por estágio (guia, cap. 4), com o papel de cada um na triangulação. */
+/**
+ * Métodos recomendados por estágio, no enquadramento que o mercado brasileiro de VC/anjo usa de fato
+ * (estágio inicial: diluição, VC, mútuo, Berkus/Scorecard; tração: múltiplos de receita; avançado:
+ * FCD). Os métodos internacionais pouco usados aqui (RFS, First Chicago, Opções Reais, Monte Carlo,
+ * custo de duplicação, reputação) continuam existindo, mas saem da recomendação de estágio.
+ */
 export const METODOS_POR_ESTAGIO: Record<EstagioValuation, { metodo: MetodoValuation; papel: PapelMetodo }[]> = {
   pre_seed: [
-    { metodo: "berkus", papel: "principal" },
-    { metodo: "scorecard", papel: "principal" },
-    { metodo: "rfs", papel: "complementar" },
-    { metodo: "cost_duplicate", papel: "complementar" },
-    { metodo: "reputacao", papel: "complementar" },
+    { metodo: "diluicao", papel: "principal" },
+    { metodo: "vcm", papel: "principal" },
+    { metodo: "mutuo_conversivel", papel: "complementar" },
+    { metodo: "berkus", papel: "complementar" },
+    { metodo: "scorecard", papel: "complementar" },
   ],
   seed: [
-    { metodo: "scorecard", papel: "principal" },
-    { metodo: "rfs", papel: "principal" },
-    { metodo: "vcm", papel: "complementar" },
-    { metodo: "reputacao", papel: "complementar" },
+    { metodo: "vcm", papel: "principal" },
+    { metodo: "diluicao", papel: "principal" },
+    { metodo: "multiplo_receita", papel: "complementar" },
+    { metodo: "mutuo_conversivel", papel: "complementar" },
+    { metodo: "scorecard", papel: "complementar" },
   ],
   early: [
+    { metodo: "multiplo_receita", papel: "principal" },
     { metodo: "vcm", papel: "principal" },
-    { metodo: "first_chicago", papel: "principal" },
     { metodo: "dcf", papel: "complementar" },
-    { metodo: "monte_carlo", papel: "complementar" },
   ],
   growth: [
     { metodo: "dcf", papel: "principal" },
-    { metodo: "vcm", papel: "principal" },
-    { metodo: "real_options", papel: "complementar" },
-    { metodo: "monte_carlo", papel: "complementar" },
+    { metodo: "multiplo_receita", papel: "principal" },
+    { metodo: "vcm", papel: "complementar" },
   ],
+};
+
+/** Texto de abertura de cada estágio — o enquadramento que aparece antes das caixinhas de método. */
+export const INTRO_ESTAGIO: Record<EstagioValuation, string> = {
+  pre_seed:
+    "Quando a startup ainda não fatura (ou fatura pouquíssimo), o valuation não vem da contabilidade: ele se baseia no potencial, na equipe e na diluição societária. Abaixo, os modelos que fazem sentido para esta fase. Escolha um para simular.",
+  seed:
+    "Com o MVP no mercado e as primeiras receitas, o valuation ainda olha para potencial e equipe, mas já pode começar a usar a projeção de receita do plano. Abaixo, os modelos recomendados para esta fase. Escolha um para simular.",
+  early:
+    "Com produto validado e receita recorrente crescendo, o mercado passa a usar métricas objetivas — múltiplos sobre a receita recorrente (ARR) e projeção para o investidor. Abaixo, os modelos recomendados. Escolha um para simular.",
+  growth:
+    "Em estágio avançado, com operação grande e caixa mais previsível, entram os métodos das empresas maduras: Fluxo de Caixa Descontado e múltiplos. Abaixo, os modelos recomendados. Escolha um para simular.",
+};
+
+/**
+ * Faixas de mercado para os rodapés dos campos — ajudam a sócia a se posicionar (que leitura está
+ * passando ao investidor). São leitura geral de prática de mercado BR trazida pela sócia na conversa;
+ * NÃO são número da TFO (ARR, receita, preço saem do plano/FATOS, nunca daqui).
+ */
+export const FAIXA_MERCADO: Record<string, string> = {
+  diluicao_participacao: "Faixa usual numa rodada inicial: 10% a 20% de participação.",
+  vcm_multiplo: "EV/Receita de saída costuma ficar entre 3× e 10× (3×–6× com juros altos).",
+  vcm_retorno: "Fundos de seed costumam mirar retorno de 10× a 30× o capital no período (alto risco).",
+  multiplo_receita: "SaaS de bom a alto desempenho: 3× a 10× o ARR (mais perto de 3×–6× com Selic alta).",
+  // mutuo_* sem faixa: não há fonte nacional à altura para desconto/cap — [LACUNA].
 };
 
 // ── Premissas (cadastro de benchmarks, editável) ────────────────────────────────────────────────

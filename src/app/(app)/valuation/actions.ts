@@ -61,6 +61,27 @@ export async function excluirRodada(id: string): Promise<void> {
   redirect("/valuation");
 }
 
+/** Edita a rodada (título, estágio ou plano/cenário usado). Não redireciona. */
+export async function atualizarRodada(
+  id: string,
+  patch: { titulo?: string; estagio?: EstagioValuation; cenario_id?: string | null },
+): Promise<{ error: string | null }> {
+  const supabase = await createClient();
+  const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.titulo !== undefined) {
+    const t = patch.titulo.trim();
+    if (!t) return { error: "O título não pode ficar vazio." };
+    update.titulo = t;
+  }
+  if (patch.estagio !== undefined) update.estagio = patch.estagio;
+  if (patch.cenario_id !== undefined) update.cenario_id = patch.cenario_id;
+  const { error } = await supabase.from("valuation_rodadas").update(update).eq("id", id);
+  if (error) return { error: "Não foi possível atualizar a rodada." };
+  revalidatePath(`/valuation/${id}`);
+  revalidatePath("/valuation");
+  return { error: null };
+}
+
 export type SalvarMetodoInput = {
   rodadaId: string;
   metodo: MetodoValuation;

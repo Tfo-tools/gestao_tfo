@@ -133,3 +133,61 @@ export function calcularVcm(e: VcmEntradas): VcmResultado {
     fatorDesconto,
   };
 }
+
+// ── Regra da Diluição — aporte ÷ participação = post-money ────────────────────────────────────────
+export type DiluicaoEntradas = {
+  /** Aporte da rodada (R$). */
+  aporte: number;
+  /** Participação que o investidor recebe (fração: 0,10 = 10%). */
+  participacao: number;
+};
+export type DiluicaoResultado = { postMoney: number | null; preMoney: number | null };
+
+/** post = aporte ÷ participação; pré = post − aporte. O que entra na faixa é o pré-money. */
+export function calcularDiluicao(e: DiluicaoEntradas): DiluicaoResultado {
+  if (!(e.participacao > 0) || !(e.aporte > 0)) return { postMoney: null, preMoney: null };
+  const postMoney = e.aporte / e.participacao;
+  return { postMoney, preMoney: postMoney - e.aporte };
+}
+
+// ── Mútuo Conversível — teto (cap) e desconto na conversão ────────────────────────────────────────
+export type MutuoEntradas = {
+  /** Valuation Cap: teto do valuation na conversão (R$). */
+  cap: number;
+  /** Desconto na conversão (fração: 0,20 = 20%). */
+  desconto: number;
+  /** Pré-money estimado da próxima rodada (R$). Nulo = usa só o cap como referência. */
+  proximaPreMoney: number | null;
+};
+export type MutuoResultado = {
+  /** Valuation de referência da conversão (pré-money) = menor entre cap e (próxima × (1 − desconto)). */
+  valorConversao: number | null;
+  /** Valuation que o desconto implicaria, se a próxima rodada foi informada. */
+  valorPorDesconto: number | null;
+};
+
+export function calcularMutuo(e: MutuoEntradas): MutuoResultado {
+  const cap = e.cap > 0 ? e.cap : null;
+  const valorPorDesconto =
+    e.proximaPreMoney != null && e.proximaPreMoney > 0 ? e.proximaPreMoney * (1 - e.desconto) : null;
+  let valorConversao: number | null = null;
+  if (cap != null && valorPorDesconto != null) valorConversao = Math.min(cap, valorPorDesconto);
+  else valorConversao = cap ?? valorPorDesconto;
+  return { valorConversao, valorPorDesconto };
+}
+
+// ── Múltiplos de Receita (ARR/MRR) — ARR do plano × múltiplo do setor ─────────────────────────────
+export type MultiploReceitaEntradas = {
+  /** ARR usado (R$) — vem do plano, nunca estimado aqui. */
+  arr: number;
+  multMin: number;
+  multMax: number;
+};
+export type MultiploReceitaResultado = { min: number; max: number; medio: number } | null;
+
+export function calcularMultiploReceita(e: MultiploReceitaEntradas): MultiploReceitaResultado {
+  if (!(e.arr > 0)) return null;
+  const min = e.arr * e.multMin;
+  const max = e.arr * e.multMax;
+  return { min, max, medio: (min + max) / 2 };
+}

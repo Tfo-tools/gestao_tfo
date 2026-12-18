@@ -167,11 +167,11 @@ export default async function RodadaPdfPage({ params }: { params: Promise<{ id: 
 
         {/* Nota metodológica */}
         <div className="border-t border-[#ddd] pt-3 text-[10px] leading-relaxed text-[#888]">
-          Metodologia: em estágio pré-receita de produto, os métodos baseados em ativos (patrimonial), em resultado/fluxo de
-          caixa (DCF, múltiplos de EBITDA) e em múltiplos de receita não se aplicam, por pressuporem histórico financeiro ou
-          receita recorrente. Adotam-se os métodos apropriados ao estágio, triangulados em uma faixa. Os números da TFO (ARR,
-          receita) vêm do plano financeiro da empresa; os benchmarks de mercado estão identificados acima com a respectiva
-          fonte.
+          {estagio === "pre_seed" || estagio === "seed"
+            ? "Metodologia: em estágio inicial, os métodos baseados em ativos (patrimonial) e em fluxo de caixa (DCF) têm pouca aderência, por pressuporem histórico financeiro. Adotam-se os métodos apropriados ao estágio — potencial, equipe, diluição e projeção de receita —, triangulados em uma faixa."
+            : "Metodologia: com receita recorrente e tração, o valuation passa a usar métricas objetivas — múltiplos sobre a receita (ARR) e, em estágio avançado, fluxo de caixa descontado —, triangulados em uma faixa."}{" "}
+          Os números da TFO (ARR, receita) vêm do plano financeiro da empresa; os benchmarks de mercado estão identificados
+          acima com a respectiva fonte.
         </div>
       </div>
     </div>
