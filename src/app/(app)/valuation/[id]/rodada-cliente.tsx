@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import {
   footballField,
@@ -375,9 +376,14 @@ export function RodadaCliente({
 
       {/* Premissas de mercado (leitura por enquanto) */}
       <div className="rounded-xl border border-border bg-surface p-5">
-        <h2 className="mb-1 font-heading text-[14px] font-semibold">Premissas de mercado</h2>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-heading text-[14px] font-semibold">Premissas de mercado</h2>
+          <Link href="/valuation/premissas" className="text-[12px] font-medium text-primary-deep">
+            validar / editar →
+          </Link>
+        </div>
         <p className="mb-3 text-[11.5px] text-text-muted">
-          Benchmarks que alimentam os métodos, com fonte e data. A edição na tela entra na próxima etapa; os marcados
+          Benchmarks que alimentam os métodos, com fonte e data. Os marcados
           <span className="font-semibold"> [a validar] </span> precisam da sua confirmação com fonte BR.
         </p>
         <div className="flex flex-col gap-4">
@@ -393,7 +399,7 @@ export function RodadaCliente({
                     </span>
                     <span className="font-mono font-semibold">{valorPremissa(p)}</span>
                     {p.fonte && <span className="text-text-faint">· {p.fonte}</span>}
-                    {p.observacoes?.toLowerCase().includes("[a validar") ? (
+                    {!p.validado ? (
                       <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning">a validar</span>
                     ) : null}
                   </div>

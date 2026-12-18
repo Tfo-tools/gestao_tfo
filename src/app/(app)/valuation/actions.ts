@@ -93,6 +93,34 @@ export async function salvarMetodo(input: SalvarMetodoInput): Promise<{ error: s
   return { error: null };
 }
 
+export type SalvarPremissaInput = { id: string; valor: number; fonte: string | null };
+
+/** Salva um ou mais benchmarks e os marca como validados pela sócia (autor + data). */
+export async function salvarPremissas(itens: SalvarPremissaInput[]): Promise<{ error: string | null }> {
+  if (itens.length === 0) return { error: null };
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const agora = new Date().toISOString();
+  for (const item of itens) {
+    const { error } = await supabase
+      .from("valuation_premissas")
+      .update({
+        valor: item.valor,
+        fonte: item.fonte,
+        validado: true,
+        validado_por: user?.id ?? null,
+        validado_em: agora,
+      })
+      .eq("id", item.id);
+    if (error) return { error: "Não foi possível salvar as premissas." };
+  }
+  revalidatePath("/valuation/premissas");
+  revalidatePath("/valuation", "layout");
+  return { error: null };
+}
+
 export async function removerMetodo(rodadaId: string, metodo: MetodoValuation): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const { error } = await supabase.from("valuation_metodos").delete().eq("rodada_id", rodadaId).eq("metodo", metodo);

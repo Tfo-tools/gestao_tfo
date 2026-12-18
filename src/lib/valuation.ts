@@ -94,6 +94,7 @@ export type Premissa = {
   fonte_data: string | null;
   observacoes: string | null;
   ativo: boolean;
+  validado: boolean;
 };
 
 // ── Linhas do banco ─────────────────────────────────────────────────────────────────────────────
