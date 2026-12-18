@@ -135,6 +135,9 @@ function montarGrupos(cenarios: CenarioMenu[], papel: string): { titulo: string;
         { kind: "link", href: "/planos/vendas", label: "Vendas", icon: IconShoppingCart },
         { kind: "link", href: "/planos/produto", label: "Produto", icon: IconBox },
         { kind: "link", href: "/fomento", label: "Captações (fomentos e investimentos)", icon: IconTrendingUp },
+        ...(papel === "socia"
+          ? [{ kind: "link" as const, href: "/valuation", label: "Valuation", icon: IconBarChart }]
+          : []),
         // Propostas: simula o preço por perfil com as bases do plano Base e guarda a proposta (08/10/2026).
       ],
     },

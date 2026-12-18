@@ -23,6 +23,8 @@ export type DadosFormulario = {
   notas: Map<string, NotaTarefa[]>;
   /** Quem está logada — pra excluir só as próprias observações e não se avisar com @. */
   usuarioId: string | null;
+  /** Conexão compartilhada do Google Calendar (contato@) — o formulário avisa quando falta. */
+  googleConectado: boolean;
 };
 
 const initialState: TarefaFormState = { error: null };
@@ -52,6 +54,7 @@ function FormEdicao({ tarefa, dados, dependeDe, aoFechar }: { tarefa: TarefaNo; 
         fixarProjeto={!!tarefa.parent_id}
         abrirTudo
         modoSubtarefa={!!tarefa.parent_id}
+        googleConectado={dados.googleConectado}
       />
       <div className="flex items-center gap-2">
         <button type="submit" disabled={pending} className={botaoPrimario}>
@@ -152,6 +155,7 @@ export function NovaTarefaCard({
           // Subtarefa é item de checklist: só título + quem faz. Sem a lista "depende de" (que é
           // entre tarefas e listava todas as do projeto embaixo do campo).
           modoSubtarefa={!!parentId}
+          googleConectado={dados.googleConectado}
         />
         <div className="flex items-center gap-2">
           <button type="submit" disabled={pending} className={botaoPrimario}>

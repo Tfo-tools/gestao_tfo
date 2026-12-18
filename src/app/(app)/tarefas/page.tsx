@@ -1,5 +1,6 @@
 import { FASES } from "@/lib/fases";
 import { createClient } from "@/lib/supabase/server";
+import { contaGoogleConectada } from "@/lib/google-calendar";
 import { LinhaDoTempo, DIVIDIR_LABEL, type DividirPor } from "./linha-do-tempo";
 import { ProjetosPanel, type PillProjeto } from "./projetos-panel";
 import { CardsProvider } from "./cards-contexto";
@@ -79,7 +80,7 @@ export default async function TarefasPage({
       supabase.from("anexos_tarefa").select("id, tarefa_id, nome_arquivo, caminho_arquivo, tamanho_bytes, tipo_mime, drive_file_id, url").order("criado_em"),
       supabase
         .from("tarefas")
-        .select("id, titulo, descricao, responsavel_id, prazo, data_inicio, status, produtos, area, projeto_id, fase_id, parent_id, etiquetas, participantes, ordem, updated_at")
+        .select("id, titulo, descricao, responsavel_id, prazo, data_inicio, status, produtos, area, projeto_id, fase_id, parent_id, etiquetas, participantes, ordem, avisar_vencimento, updated_at")
         .order("created_at", { ascending: true }),
       supabase.from("tarefa_notas").select("id, tarefa_id, texto, autor_id, mencoes, criado_em").order("criado_em"),
     ]);
@@ -87,7 +88,7 @@ export default async function TarefasPage({
   const projetos = (projetosRaw ?? []) as Projeto[];
   const fases = (fasesRaw ?? []) as FaseProjeto[];
   const deps = (depsRaw ?? []) as Dependencia[];
-  const todas = ((todasRaw ?? []) as Tarefa[]).map((t) => ({ ...t, etiquetas: t.etiquetas ?? [], participantes: t.participantes ?? [], produtos: t.produtos ?? [], ordem: t.ordem ?? 0 }));
+  const todas = ((todasRaw ?? []) as Tarefa[]).map((t) => ({ ...t, etiquetas: t.etiquetas ?? [], participantes: t.participantes ?? [], produtos: t.produtos ?? [], ordem: t.ordem ?? 0, avisar_vencimento: t.avisar_vencimento ?? false }));
   const fasesProduto: FaseProdutoOpcao[] = (fasesProdutoRaw ?? []).map((f) => {
     const p = f.produtos as unknown as { nome: string } | { nome: string }[] | null;
     const nome = Array.isArray(p) ? p[0]?.nome : p?.nome;
@@ -142,6 +143,11 @@ export default async function TarefasPage({
   const semResponsavel = todas.filter((t) => t.status !== "feito" && !t.parent_id && !t.responsavel_id);
   // Tarefas soltas (sem projeto e sem mãe, abertas) — base do "Organizar com IA".
   const soltasCount = todas.filter((t) => t.status !== "feito" && !t.parent_id && !t.projeto_id).length;
+  // Aviso de vencimento no Google Calendar: se há tarefa aberta com a flag ligada e prazo, mas a
+  // conta compartilhada (contato@) não está conectada, o lembrete não entra na agenda — a tela
+  // chama pra conectar.
+  const googleConectado = Boolean(await contaGoogleConectada(null));
+  const comAvisoSemGoogle = googleConectado ? 0 : todas.filter((t) => t.avisar_vencimento && t.status !== "feito" && t.prazo).length;
   const { data: programasRaw } = await supabase.from("programas_investimento").select("id, nome").order("nome");
   // Sugestões da IA (atas do Fathom) esperando decisão — aparecem no topo, com aviso de duplicata.
   const { data: sugestoesRaw } = await supabase
@@ -204,6 +210,7 @@ export default async function TarefasPage({
     anexos: anexosPorTarefa,
     notas: notasPorTarefa,
     usuarioId: user?.id ?? null,
+    googleConectado,
   };
 
   // Fases na linha do tempo: as dos projetos escolhidos (um só mostra as faixas; vários, todas as deles).
@@ -319,6 +326,14 @@ export default async function TarefasPage({
         />
         {tarefaFoco && nosPorId[tarefaFoco] && <AbrirTarefaFoco no={nosPorId[tarefaFoco]} dados={dados} dependeDe={dependeDe} />}
       </div>
+
+      {comAvisoSemGoogle > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+          {comAvisoSemGoogle === 1 ? "Há 1 tarefa aberta" : `Há ${comAvisoSemGoogle} tarefas abertas`} com aviso de vencimento ligado, mas o{" "}
+          <strong>Google Calendar não está conectado</strong> — os lembretes não entram na agenda.{" "}
+          <a href="/api/google/connect" className="font-semibold underline">Conectar o Google Calendar</a>.
+        </div>
+      )}
 
       {/* Barra: visão · status · quem · ferramentas · nova tarefa. Uma linha (quebra no celular). */}
       <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
