@@ -182,10 +182,19 @@ export function RodadaCliente({
     <div className="flex flex-col gap-5">
       {/* Football Field consolidado */}
       <div className="rounded-xl border border-border bg-surface p-5">
-        <h2 className="mb-1 font-heading text-[14px] font-semibold">Faixa consolidada (Football Field)</h2>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-heading text-[14px] font-semibold">Faixa consolidada (Football Field)</h2>
+          <Link
+            href={`/valuation/${rodadaId}/pdf`}
+            className="rounded-lg border border-border px-3 py-1.5 text-[12px] font-medium text-primary-deep"
+          >
+            Baixar PDF
+          </Link>
+        </div>
         <p className="mb-3 text-[11.5px] text-text-muted">
           Triangulação dos métodos marcados &quot;incluir&quot;: a faixa vai do menor ao maior pré-money; o valor síntese é a
-          média ponderada pelos pesos. É a faixa de negociação a apresentar.
+          média ponderada pelos pesos. É a faixa de negociação a apresentar. Salve os métodos antes de baixar — o PDF usa o
+          que está salvo.
         </p>
         {ff ? (
           <div className="flex flex-wrap items-end gap-6">
