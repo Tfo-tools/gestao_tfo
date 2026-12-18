@@ -9,7 +9,11 @@ import {
   type MetodoValuation,
   type Premissa,
 } from "@/lib/valuation";
+import { calcularRfs, calcularScorecard } from "@/lib/valuation-metodos";
 import { salvarMetodo } from "../actions";
+import { MetodoBerkus, calcularBerkusPremissas, type BerkusEntradas } from "./metodo-berkus";
+import { MetodoScorecard, medianaDoEstagio, type ScorecardUIEntradas } from "./metodo-scorecard";
+import { MetodoRfs, type RfsUIEntradas } from "./metodo-rfs";
 
 export type MetodoSalvo = {
   metodo: MetodoValuation;
@@ -20,7 +24,15 @@ export type MetodoSalvo = {
   entradas: Record<string, unknown>;
 };
 
-type EstadoMetodo = { valor: number | null; peso: number; incluir: boolean; obs: string };
+type EstadoMetodo = {
+  valor: number | null;
+  peso: number;
+  incluir: boolean;
+  obs: string;
+  entradas: Record<string, unknown>;
+};
+
+const GUIADOS: MetodoValuation[] = ["berkus", "scorecard", "rfs"];
 
 function brl(v: number | null) {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -43,6 +55,32 @@ const ROTULO_GRUPO: Record<string, string> = {
   escala_rfs: "Ajustes do Risk Factor Summation",
 };
 
+/** entradas normalizadas com a chave que cada calculador espera. */
+function normalizarEntradas(metodo: MetodoValuation, e: Record<string, unknown>): Record<string, unknown> {
+  if (metodo === "berkus") return { pilares: (e.pilares as BerkusEntradas["pilares"]) ?? {} };
+  if (metodo === "scorecard") return { scores: (e.scores as ScorecardUIEntradas["scores"]) ?? {} };
+  if (metodo === "rfs") return { niveis: (e.niveis as RfsUIEntradas["niveis"]) ?? {} };
+  return e;
+}
+
+function calcularGuiado(
+  metodo: MetodoValuation,
+  entradas: Record<string, unknown>,
+  premissas: Premissa[],
+  estagio: EstagioValuation,
+): number | null {
+  if (metodo === "berkus") return calcularBerkusPremissas(entradas as BerkusEntradas, premissas);
+  if (metodo === "scorecard") {
+    const mediana = medianaDoEstagio(premissas, estagio);
+    return calcularScorecard({ mediana, scores: (entradas as ScorecardUIEntradas).scores ?? {} }, premissas).valor;
+  }
+  if (metodo === "rfs") {
+    const base = medianaDoEstagio(premissas, estagio);
+    return calcularRfs({ base, niveis: (entradas as RfsUIEntradas).niveis ?? {} }, premissas).valor;
+  }
+  return null;
+}
+
 export function RodadaCliente({
   rodadaId,
   estagio,
@@ -59,13 +97,20 @@ export function RodadaCliente({
 
   const [estado, setEstado] = useState<Record<string, EstadoMetodo>>(() => {
     const o: Record<string, EstadoMetodo> = {};
-    for (const { metodo } of metodosDoEstagio) {
+    const iniciar = (metodo: MetodoValuation) => {
       const s = salvosMap.get(metodo);
-      o[metodo] = { valor: s?.valor ?? null, peso: s?.peso ?? 1, incluir: s?.incluir ?? true, obs: s?.observacoes ?? "" };
-    }
-    for (const s of metodosSalvos) {
-      if (!o[s.metodo]) o[s.metodo] = { valor: s.valor, peso: s.peso, incluir: s.incluir, obs: s.observacoes ?? "" };
-    }
+      const entradas = normalizarEntradas(metodo, (s?.entradas as Record<string, unknown>) ?? {});
+      const valorCalc = GUIADOS.includes(metodo) ? calcularGuiado(metodo, entradas, premissas, estagio) : (s?.valor ?? null);
+      o[metodo] = {
+        valor: s?.valor ?? valorCalc,
+        peso: s?.peso ?? 1,
+        incluir: s?.incluir ?? false,
+        obs: s?.observacoes ?? "",
+        entradas,
+      };
+    };
+    for (const { metodo } of metodosDoEstagio) iniciar(metodo);
+    for (const s of metodosSalvos) if (!o[s.metodo]) iniciar(s.metodo);
     return o;
   });
 
@@ -78,7 +123,6 @@ export function RodadaCliente({
     [estado],
   );
 
-  // Métodos exibidos: os do estágio, mais qualquer outro já salvo (ex.: estágio mudou depois).
   const chavesExtra = metodosSalvos.map((m) => m.metodo).filter((m) => !metodosDoEstagio.some((x) => x.metodo === m));
   const linhas: { metodo: MetodoValuation; papel: string }[] = [
     ...metodosDoEstagio.map((m) => ({ metodo: m.metodo, papel: m.papel as string })),
@@ -87,6 +131,10 @@ export function RodadaCliente({
 
   function mudar(metodo: MetodoValuation, patch: Partial<EstadoMetodo>) {
     setEstado((e) => ({ ...e, [metodo]: { ...e[metodo], ...patch } }));
+    setSalvo(null);
+  }
+  function mudarCalculo(metodo: MetodoValuation, entradas: Record<string, unknown>, valor: number) {
+    setEstado((e) => ({ ...e, [metodo]: { ...e[metodo], entradas, valor } }));
     setSalvo(null);
   }
 
@@ -101,6 +149,7 @@ export function RodadaCliente({
         peso: e.peso,
         incluir: e.incluir,
         observacoes: e.obs.trim() || null,
+        entradas: e.entradas,
       });
       setSalvando(null);
       if (!r.error) setSalvo(metodo);
@@ -123,8 +172,8 @@ export function RodadaCliente({
       <div className="rounded-xl border border-border bg-surface p-5">
         <h2 className="mb-1 font-heading text-[14px] font-semibold">Faixa consolidada (Football Field)</h2>
         <p className="mb-3 text-[11.5px] text-text-muted">
-          Triangulação dos métodos incluídos: a faixa vai do menor ao maior pré-money; o valor síntese é a média ponderada
-          pelos pesos. É a faixa de negociação a apresentar.
+          Triangulação dos métodos marcados &quot;incluir&quot;: a faixa vai do menor ao maior pré-money; o valor síntese é a
+          média ponderada pelos pesos. É a faixa de negociação a apresentar.
         </p>
         {ff ? (
           <div className="flex flex-wrap items-end gap-6">
@@ -142,47 +191,64 @@ export function RodadaCliente({
           </div>
         ) : (
           <p className="text-[12.5px] text-text-faint">
-            Nenhum método com valor ainda. Preencha o pré-money de ao menos um método abaixo.
+            Nenhum método marcado para incluir ainda. Preencha um método abaixo e marque &quot;incluir na faixa&quot;.
           </p>
         )}
       </div>
 
       {/* Métodos do estágio */}
-      <div className="rounded-xl border border-border bg-surface p-5">
-        <div className="mb-3">
-          <h2 className="font-heading text-[14px] font-semibold">Métodos do estágio</h2>
-          <p className="mt-0.5 text-[11.5px] text-text-muted">
-            Por enquanto, informe o pré-money de cada método. Os calculadores guiados (questionário Berkus, scores do
-            Scorecard, riscos do RFS, VCM lendo o ARR do plano) entram sobre estas linhas na sequência.
-          </p>
-        </div>
-        <div className="flex flex-col gap-3">
-          {linhas.map(({ metodo, papel }) => {
-            const meta = METODOS[metodo];
-            const e = estado[metodo];
-            if (!e) return null;
-            return (
-              <div key={metodo} className="rounded-lg border border-border-soft p-4">
-                <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] font-semibold">{meta.rotulo}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                      papel === "principal" ? "bg-primary-soft text-primary-deep" : "bg-bg text-text-muted"
-                    }`}
-                  >
-                    {papel}
-                  </span>
-                  <span className="text-[10.5px] text-text-faint">{meta.fonte}</span>
-                </div>
-                <div className="flex flex-wrap items-end gap-3">
-                  <label className="flex items-center gap-1.5 text-[12px] text-text-muted">
-                    <input
-                      type="checkbox"
-                      checked={e.incluir}
-                      onChange={(ev) => mudar(metodo, { incluir: ev.target.checked })}
-                    />
-                    incluir na faixa
-                  </label>
+      <div className="flex flex-col gap-3">
+        {linhas.map(({ metodo, papel }) => {
+          const meta = METODOS[metodo];
+          const e = estado[metodo];
+          if (!e) return null;
+          const guiado = GUIADOS.includes(metodo);
+          return (
+            <div key={metodo} className="rounded-xl border border-border bg-surface p-5">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <span className="text-[13.5px] font-semibold">{meta.rotulo}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    papel === "principal" ? "bg-primary-soft text-primary-deep" : "bg-bg text-text-muted"
+                  }`}
+                >
+                  {papel}
+                </span>
+                <span className="text-[10.5px] text-text-faint">{meta.fonte}</span>
+              </div>
+
+              {metodo === "berkus" && (
+                <MetodoBerkus
+                  premissas={premissas}
+                  entradas={e.entradas as BerkusEntradas}
+                  onChange={(entradas, valor) => mudarCalculo(metodo, entradas, valor)}
+                />
+              )}
+              {metodo === "scorecard" && (
+                <MetodoScorecard
+                  premissas={premissas}
+                  estagio={estagio}
+                  entradas={e.entradas as ScorecardUIEntradas}
+                  onChange={(entradas, valor) => mudarCalculo(metodo, entradas, valor)}
+                />
+              )}
+              {metodo === "rfs" && (
+                <MetodoRfs
+                  premissas={premissas}
+                  estagio={estagio}
+                  entradas={e.entradas as RfsUIEntradas}
+                  onChange={(entradas, valor) => mudarCalculo(metodo, entradas, valor)}
+                />
+              )}
+
+              {/* Controles comuns */}
+              <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border-soft pt-3">
+                {guiado ? (
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-text-faint">Pré-money calculado</span>
+                    <span className="font-mono text-[15px] font-semibold text-primary-deep">{brl(e.valor)}</span>
+                  </div>
+                ) : (
                   <label className="flex flex-col gap-0.5">
                     <span className="text-[10px] text-text-faint">Pré-money (R$)</span>
                     <input
@@ -195,40 +261,44 @@ export function RodadaCliente({
                       placeholder="—"
                     />
                   </label>
-                  <label className="flex flex-col gap-0.5">
-                    <span className="text-[10px] text-text-faint">Peso</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={e.peso}
-                      onChange={(ev) => mudar(metodo, { peso: ev.target.value === "" ? 0 : Number(ev.target.value) })}
-                      className="input w-[80px]"
-                    />
-                  </label>
-                  <label className="flex min-w-[160px] flex-1 flex-col gap-0.5">
-                    <span className="text-[10px] text-text-faint">Observação</span>
-                    <input
-                      type="text"
-                      value={e.obs}
-                      onChange={(ev) => mudar(metodo, { obs: ev.target.value })}
-                      className="input w-full"
-                      placeholder="o que embasa este valor"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={pendente && salvando === metodo}
-                    onClick={() => salvar(metodo)}
-                    className="rounded-lg border border-border px-3 py-2 text-[12px] font-medium text-primary-deep disabled:opacity-60"
-                  >
-                    {salvando === metodo ? "Salvando…" : salvo === metodo ? "Salvo ✓" : "Salvar"}
-                  </button>
-                </div>
+                )}
+                <label className="flex items-center gap-1.5 text-[12px] text-text-muted">
+                  <input type="checkbox" checked={e.incluir} onChange={(ev) => mudar(metodo, { incluir: ev.target.checked })} />
+                  incluir na faixa
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[10px] text-text-faint">Peso</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={e.peso}
+                    onChange={(ev) => mudar(metodo, { peso: ev.target.value === "" ? 0 : Number(ev.target.value) })}
+                    className="input w-[80px]"
+                  />
+                </label>
+                <label className="flex min-w-[160px] flex-1 flex-col gap-0.5">
+                  <span className="text-[10px] text-text-faint">Observação</span>
+                  <input
+                    type="text"
+                    value={e.obs}
+                    onChange={(ev) => mudar(metodo, { obs: ev.target.value })}
+                    className="input w-full"
+                    placeholder="o que embasa este valor"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={pendente && salvando === metodo}
+                  onClick={() => salvar(metodo)}
+                  className="rounded-lg border border-border px-3 py-2 text-[12px] font-medium text-primary-deep disabled:opacity-60"
+                >
+                  {salvando === metodo ? "Salvando…" : salvo === metodo ? "Salvo ✓" : "Salvar"}
+                </button>
               </div>
-            );
-          })}
-        </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Premissas de mercado (leitura por enquanto) */}
@@ -251,7 +321,7 @@ export function RodadaCliente({
                     </span>
                     <span className="font-mono font-semibold">{valorPremissa(p)}</span>
                     {p.fonte && <span className="text-text-faint">· {p.fonte}</span>}
-                    {p.observacoes?.includes("[a validar]") || p.observacoes?.includes("[A VALIDAR") ? (
+                    {p.observacoes?.toLowerCase().includes("[a validar") ? (
                       <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning">a validar</span>
                     ) : null}
                   </div>
