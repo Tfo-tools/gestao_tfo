@@ -4,11 +4,14 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import {
   footballField,
+  METODO_INFO,
   METODOS,
   METODOS_POR_ESTAGIO,
+  ROTULO_USO_BRASIL,
   type EstagioValuation,
   type MetodoValuation,
   type Premissa,
+  type UsoBrasil,
 } from "@/lib/valuation";
 import { calcularRfs, calcularScorecard } from "@/lib/valuation-metodos";
 import { salvarMetodo } from "../actions";
@@ -57,7 +60,12 @@ const ROTULO_GRUPO: Record<string, string> = {
   escala_rfs: "Ajustes do Risk Factor Summation",
 };
 
-/** entradas normalizadas com a chave que cada calculador espera. */
+const COR_USO: Record<UsoBrasil, string> = {
+  amplo: "bg-success-soft text-success",
+  moderado: "bg-primary-soft text-primary-deep",
+  pouco: "bg-warning-soft text-warning",
+};
+
 function normalizarEntradas(metodo: MetodoValuation, e: Record<string, unknown>): Record<string, unknown> {
   if (metodo === "berkus") return { pilares: (e.pilares as BerkusEntradas["pilares"]) ?? {} };
   if (metodo === "scorecard") return { scores: (e.scores as ScorecardUIEntradas["scores"]) ?? {} };
@@ -83,6 +91,37 @@ function calcularGuiado(
   return null;
 }
 
+/** Cartão lateral: o que é o método, para que serve e onde se usa. */
+function Explicacao({ metodo }: { metodo: MetodoValuation }) {
+  const info = METODO_INFO[metodo];
+  return (
+    <aside className="rounded-xl border border-border bg-bg p-4">
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-text-faint">O que é este método</div>
+      <p className="mb-3 text-[12px] leading-relaxed text-text-muted">{info.descricao}</p>
+      <div className="mb-3">
+        <span className={`inline-block rounded-full px-2 py-0.5 text-[10.5px] font-medium ${COR_USO[info.usoBrasil]}`}>
+          {ROTULO_USO_BRASIL[info.usoBrasil]}
+        </span>
+        <p className="mt-1 text-[10.5px] leading-snug text-text-faint">{info.usoBrasilNota} (leitura geral de mercado)</p>
+      </div>
+      <dl className="flex flex-col gap-2 text-[11.5px]">
+        <div>
+          <dt className="text-text-faint">Fase indicada</dt>
+          <dd className="font-medium">{info.fase}</dd>
+        </div>
+        <div>
+          <dt className="text-text-faint">Perfil de investidor</dt>
+          <dd className="font-medium">{info.perfilInvestidor}</dd>
+        </div>
+        <div>
+          <dt className="text-text-faint">Para quem</dt>
+          <dd className="font-medium">{info.maturidade}</dd>
+        </div>
+      </dl>
+    </aside>
+  );
+}
+
 export function RodadaCliente({
   rodadaId,
   estagio,
@@ -98,8 +137,19 @@ export function RodadaCliente({
   arrPorAno: ArrAno[];
   anoReferencia: number;
 }) {
-  const metodosDoEstagio = METODOS_POR_ESTAGIO[estagio] ?? [];
+  const metodosDoEstagio = useMemo(() => METODOS_POR_ESTAGIO[estagio] ?? [], [estagio]);
   const salvosMap = useMemo(() => new Map(metodosSalvos.map((m) => [m.metodo, m])), [metodosSalvos]);
+
+  // Lista de métodos selecionáveis: os do estágio + VCM (projeção p/ investidor) + quaisquer já salvos.
+  const selecionaveis = useMemo(() => {
+    const list: MetodoValuation[] = metodosDoEstagio.map((m) => m.metodo);
+    if (!list.includes("vcm")) list.push("vcm");
+    for (const s of metodosSalvos) if (!list.includes(s.metodo)) list.push(s.metodo);
+    return list;
+  }, [metodosDoEstagio, metodosSalvos]);
+
+  const papelDe = (metodo: MetodoValuation) =>
+    (metodosDoEstagio.find((m) => m.metodo === metodo)?.papel as string) ?? (metodo === "vcm" ? "projeção" : "fora do estágio");
 
   const [estado, setEstado] = useState<Record<string, EstadoMetodo>>(() => {
     const o: Record<string, EstadoMetodo> = {};
@@ -117,12 +167,11 @@ export function RodadaCliente({
         entradas,
       };
     };
-    for (const { metodo } of metodosDoEstagio) iniciar(metodo);
-    iniciar("vcm"); // VCM disponível em qualquer estágio (projeção para o investidor)
-    for (const s of metodosSalvos) if (!o[s.metodo]) iniciar(s.metodo);
+    for (const m of selecionaveis) iniciar(m);
     return o;
   });
 
+  const [metodoAtivo, setMetodoAtivo] = useState<MetodoValuation>(selecionaveis[0] ?? "berkus");
   const [pendente, startTransition] = useTransition();
   const [salvando, setSalvando] = useState<string | null>(null);
   const [salvo, setSalvo] = useState<string | null>(null);
@@ -132,36 +181,27 @@ export function RodadaCliente({
     [estado],
   );
 
-  const chavesExtra = metodosSalvos
-    .map((m) => m.metodo)
-    .filter((m) => m !== "vcm" && !metodosDoEstagio.some((x) => x.metodo === m));
-  const linhas: { metodo: MetodoValuation; papel: string }[] = [
-    ...metodosDoEstagio.filter((m) => m.metodo !== "vcm").map((m) => ({ metodo: m.metodo, papel: m.papel as string })),
-    ...chavesExtra.map((m) => ({ metodo: m, papel: "fora do estágio" })),
-  ];
-  const vcm = estado["vcm"];
-
   function mudar(metodo: MetodoValuation, patch: Partial<EstadoMetodo>) {
     setEstado((e) => ({ ...e, [metodo]: { ...e[metodo], ...patch } }));
     setSalvo(null);
   }
-  function mudarCalculo(metodo: MetodoValuation, entradas: Record<string, unknown>, valor: number) {
+  function mudarCalculo(metodo: MetodoValuation, entradas: Record<string, unknown>, valor: number | null) {
     setEstado((e) => ({ ...e, [metodo]: { ...e[metodo], entradas, valor } }));
     setSalvo(null);
   }
 
   function salvar(metodo: MetodoValuation) {
-    const e = estado[metodo];
+    const est = estado[metodo];
     setSalvando(metodo);
     startTransition(async () => {
       const r = await salvarMetodo({
         rodadaId,
         metodo,
-        valor: e.valor,
-        peso: e.peso,
-        incluir: e.incluir,
-        observacoes: e.obs.trim() || null,
-        entradas: e.entradas,
+        valor: est.valor,
+        peso: est.peso,
+        incluir: est.incluir,
+        observacoes: est.obs.trim() || null,
+        entradas: est.entradas,
       });
       setSalvando(null);
       if (!r.error) setSalvo(metodo);
@@ -178,6 +218,9 @@ export function RodadaCliente({
     return m;
   }, [premissas]);
 
+  const e = estado[metodoAtivo];
+  const guiado = GUIADOS.includes(metodoAtivo);
+
   return (
     <div className="flex flex-col gap-5">
       {/* Football Field consolidado */}
@@ -192,9 +235,8 @@ export function RodadaCliente({
           </Link>
         </div>
         <p className="mb-3 text-[11.5px] text-text-muted">
-          Triangulação dos métodos marcados &quot;incluir&quot;: a faixa vai do menor ao maior pré-money; o valor síntese é a
-          média ponderada pelos pesos. É a faixa de negociação a apresentar. Salve os métodos antes de baixar — o PDF usa o
-          que está salvo.
+          Esta é a faixa a apresentar. Ela se forma com os métodos que você marcar &quot;incluir&quot; abaixo — escolha um
+          método, entenda e preencha. Salve antes de baixar o PDF.
         </p>
         {ff ? (
           <div className="flex flex-wrap items-end gap-6">
@@ -212,64 +254,104 @@ export function RodadaCliente({
           </div>
         ) : (
           <p className="text-[12.5px] text-text-faint">
-            Nenhum método marcado para incluir ainda. Preencha um método abaixo e marque &quot;incluir na faixa&quot;.
+            Nenhum método incluído ainda. Escolha um método abaixo, preencha e marque &quot;incluir na faixa&quot;.
           </p>
         )}
       </div>
 
-      {/* Métodos do estágio */}
-      <div className="flex flex-col gap-3">
-        {linhas.map(({ metodo, papel }) => {
-          const meta = METODOS[metodo];
-          const e = estado[metodo];
-          if (!e) return null;
-          const guiado = GUIADOS.includes(metodo);
-          return (
-            <div key={metodo} className="rounded-xl border border-border bg-surface p-5">
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <span className="text-[13.5px] font-semibold">{meta.rotulo}</span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    papel === "principal" ? "bg-primary-soft text-primary-deep" : "bg-bg text-text-muted"
-                  }`}
-                >
-                  {papel}
-                </span>
-                <span className="text-[10.5px] text-text-faint">{meta.fonte}</span>
-              </div>
+      {/* Passo 1 — escolher o método */}
+      <div className="rounded-xl border border-border bg-surface p-5">
+        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-text-faint">1 · Escolha um método</div>
+        <p className="mb-3 text-[11.5px] text-text-muted">
+          Os recomendados para o estágio desta rodada. Clique para ver o que é cada um e preencher.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {selecionaveis.map((m) => {
+            const st = estado[m];
+            const ativo = m === metodoAtivo;
+            const marca = st?.incluir ? "bg-success" : st?.valor != null ? "bg-primary" : "bg-border";
+            return (
+              <button
+                key={m}
+                type="button"
+                onClick={() => {
+                  setMetodoAtivo(m);
+                  setSalvo(null);
+                }}
+                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] font-medium transition ${
+                  ativo
+                    ? "border-primary bg-primary-soft text-primary-deep"
+                    : "border-border text-text-muted hover:border-primary/40"
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${marca}`} />
+                {METODOS[m].rotulo}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-2 text-[10.5px] text-text-faint">
+          ● verde = incluído na faixa · ● azul = preenchido, fora da faixa · ● cinza = ainda não preenchido
+        </p>
+      </div>
 
-              {metodo === "berkus" && (
+      {/* Passo 2 — preencher o método escolhido, com a explicação ao lado */}
+      {e && (
+        <div className="rounded-xl border border-border bg-surface p-5">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">2 · Preencher</span>
+            <span className="text-[14px] font-semibold">{METODOS[metodoAtivo].rotulo}</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                papelDe(metodoAtivo) === "principal" ? "bg-primary-soft text-primary-deep" : "bg-bg text-text-muted"
+              }`}
+            >
+              {papelDe(metodoAtivo)}
+            </span>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-[1fr_280px]">
+            {/* Preenchimento */}
+            <div>
+              {metodoAtivo === "berkus" && (
                 <MetodoBerkus
                   premissas={premissas}
                   entradas={e.entradas as BerkusEntradas}
-                  onChange={(entradas, valor) => mudarCalculo(metodo, entradas, valor)}
+                  onChange={(entradas, valor) => mudarCalculo("berkus", entradas, valor)}
                 />
               )}
-              {metodo === "scorecard" && (
+              {metodoAtivo === "scorecard" && (
                 <MetodoScorecard
                   premissas={premissas}
                   estagio={estagio}
                   entradas={e.entradas as ScorecardUIEntradas}
-                  onChange={(entradas, valor) => mudarCalculo(metodo, entradas, valor)}
+                  onChange={(entradas, valor) => mudarCalculo("scorecard", entradas, valor)}
                 />
               )}
-              {metodo === "rfs" && (
+              {metodoAtivo === "rfs" && (
                 <MetodoRfs
                   premissas={premissas}
                   estagio={estagio}
                   entradas={e.entradas as RfsUIEntradas}
-                  onChange={(entradas, valor) => mudarCalculo(metodo, entradas, valor)}
+                  onChange={(entradas, valor) => mudarCalculo("rfs", entradas, valor)}
                 />
               )}
-
-              {/* Controles comuns */}
-              <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border-soft pt-3">
-                {guiado ? (
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-[10px] text-text-faint">Pré-money calculado</span>
-                    <span className="font-mono text-[15px] font-semibold text-primary-deep">{brl(e.valor)}</span>
-                  </div>
-                ) : (
+              {metodoAtivo === "vcm" && (
+                <MetodoVcm
+                  premissas={premissas}
+                  estagio={estagio}
+                  arrPorAno={arrPorAno}
+                  anoReferencia={anoReferencia}
+                  entradas={e.entradas as VcmUIEntradas}
+                  onChange={(entradas, valor) => mudarCalculo("vcm", entradas, valor)}
+                />
+              )}
+              {!guiado && metodoAtivo !== "vcm" && (
+                <div className="rounded-lg bg-bg p-3">
+                  <p className="mb-2 text-[11.5px] text-text-muted">
+                    Este método ainda não tem assistente guiado. Informe o pré-money direto, com uma observação de como chegou
+                    nele.
+                  </p>
                   <label className="flex flex-col gap-0.5">
                     <span className="text-[10px] text-text-faint">Pré-money (R$)</span>
                     <input
@@ -277,14 +359,28 @@ export function RodadaCliente({
                       step="1000"
                       min="0"
                       value={e.valor ?? ""}
-                      onChange={(ev) => mudar(metodo, { valor: ev.target.value === "" ? null : Number(ev.target.value) })}
-                      className="input w-[160px]"
+                      onChange={(ev) => mudar(metodoAtivo, { valor: ev.target.value === "" ? null : Number(ev.target.value) })}
+                      className="input w-[180px]"
                       placeholder="—"
                     />
                   </label>
-                )}
+                </div>
+              )}
+
+              {/* Controles comuns */}
+              <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border-soft pt-3">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[10px] text-text-faint">
+                    Pré-money {guiado || metodoAtivo === "vcm" ? "calculado" : ""}
+                  </span>
+                  <span className="font-mono text-[15px] font-semibold text-primary-deep">{brl(e.valor)}</span>
+                </div>
                 <label className="flex items-center gap-1.5 text-[12px] text-text-muted">
-                  <input type="checkbox" checked={e.incluir} onChange={(ev) => mudar(metodo, { incluir: ev.target.checked })} />
+                  <input
+                    type="checkbox"
+                    checked={e.incluir}
+                    onChange={(ev) => mudar(metodoAtivo, { incluir: ev.target.checked })}
+                  />
                   incluir na faixa
                 </label>
                 <label className="flex flex-col gap-0.5">
@@ -294,7 +390,7 @@ export function RodadaCliente({
                     step="0.5"
                     min="0"
                     value={e.peso}
-                    onChange={(ev) => mudar(metodo, { peso: ev.target.value === "" ? 0 : Number(ev.target.value) })}
+                    onChange={(ev) => mudar(metodoAtivo, { peso: ev.target.value === "" ? 0 : Number(ev.target.value) })}
                     className="input w-[80px]"
                   />
                 </label>
@@ -303,87 +399,29 @@ export function RodadaCliente({
                   <input
                     type="text"
                     value={e.obs}
-                    onChange={(ev) => mudar(metodo, { obs: ev.target.value })}
+                    onChange={(ev) => mudar(metodoAtivo, { obs: ev.target.value })}
                     className="input w-full"
                     placeholder="o que embasa este valor"
                   />
                 </label>
                 <button
                   type="button"
-                  disabled={pendente && salvando === metodo}
-                  onClick={() => salvar(metodo)}
-                  className="rounded-lg border border-border px-3 py-2 text-[12px] font-medium text-primary-deep disabled:opacity-60"
+                  disabled={pendente && salvando === metodoAtivo}
+                  onClick={() => salvar(metodoAtivo)}
+                  className="rounded-lg bg-primary px-3.5 py-2 text-[12px] font-medium text-white disabled:opacity-60"
                 >
-                  {salvando === metodo ? "Salvando…" : salvo === metodo ? "Salvo ✓" : "Salvar"}
+                  {salvando === metodoAtivo ? "Salvando…" : salvo === metodoAtivo ? "Salvo ✓" : "Salvar"}
                 </button>
               </div>
             </div>
-          );
-        })}
-      </div>
 
-      {/* VCM — projeção para o investidor (qualquer estágio) */}
-      {vcm && (
-        <div className="rounded-xl border border-border bg-surface p-5">
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] font-semibold">{METODOS.vcm.rotulo}</span>
-            <span className="rounded-full bg-bg px-2 py-0.5 text-[10px] font-medium text-text-muted">projeção futura</span>
-            <span className="text-[10.5px] text-text-faint">{METODOS.vcm.fonte}</span>
-          </div>
-          <MetodoVcm
-            premissas={premissas}
-            estagio={estagio}
-            arrPorAno={arrPorAno}
-            anoReferencia={anoReferencia}
-            entradas={vcm.entradas as VcmUIEntradas}
-            onChange={(entradas, valor) => {
-              setEstado((e) => ({ ...e, vcm: { ...e.vcm, entradas, valor } }));
-              setSalvo(null);
-            }}
-          />
-          <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border-soft pt-3">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[10px] text-text-faint">Pré-money presente (síntese)</span>
-              <span className="font-mono text-[15px] font-semibold text-primary-deep">{brl(vcm.valor)}</span>
-            </div>
-            <label className="flex items-center gap-1.5 text-[12px] text-text-muted">
-              <input type="checkbox" checked={vcm.incluir} onChange={(ev) => mudar("vcm", { incluir: ev.target.checked })} />
-              incluir na faixa
-            </label>
-            <label className="flex flex-col gap-0.5">
-              <span className="text-[10px] text-text-faint">Peso</span>
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                value={vcm.peso}
-                onChange={(ev) => mudar("vcm", { peso: ev.target.value === "" ? 0 : Number(ev.target.value) })}
-                className="input w-[80px]"
-              />
-            </label>
-            <label className="flex min-w-[160px] flex-1 flex-col gap-0.5">
-              <span className="text-[10px] text-text-faint">Observação</span>
-              <input
-                type="text"
-                value={vcm.obs}
-                onChange={(ev) => mudar("vcm", { obs: ev.target.value })}
-                className="input w-full"
-                placeholder="ex.: cenário do programa X, ano-alvo 3"
-              />
-            </label>
-            <button
-              type="button"
-              disabled={pendente && salvando === "vcm"}
-              onClick={() => salvar("vcm")}
-              className="rounded-lg border border-border px-3 py-2 text-[12px] font-medium text-primary-deep disabled:opacity-60"
-            >
-              {salvando === "vcm" ? "Salvando…" : salvo === "vcm" ? "Salvo ✓" : "Salvar"}
-            </button>
+            {/* Explicação ao lado */}
+            <Explicacao metodo={metodoAtivo} />
           </div>
         </div>
       )}
 
-      {/* Premissas de mercado (leitura por enquanto) */}
+      {/* Premissas de mercado */}
       <div className="rounded-xl border border-border bg-surface p-5">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-heading text-[14px] font-semibold">Premissas de mercado</h2>
