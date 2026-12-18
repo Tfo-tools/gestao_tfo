@@ -1,0 +1,104 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { footballField, type EstagioValuation, type MetodoValuation } from "@/lib/valuation";
+
+type SupabaseServer = Awaited<ReturnType<typeof createClient>>;
+
+/** Recalcula a faixa consolidada (Football Field) da rodada a partir dos métodos incluídos. */
+async function recomputarRodada(supabase: SupabaseServer, rodadaId: string): Promise<void> {
+  const { data } = await supabase.from("valuation_metodos").select("valor, peso, incluir").eq("rodada_id", rodadaId);
+  const metodos = ((data ?? []) as { valor: number | null; peso: number | null; incluir: boolean }[]).map((m) => ({
+    valor: m.valor == null ? null : Number(m.valor),
+    peso: Number(m.peso ?? 1),
+    incluir: m.incluir,
+  }));
+  const ff = footballField(metodos);
+  await supabase
+    .from("valuation_rodadas")
+    .update({
+      faixa_min: ff?.min ?? null,
+      faixa_max: ff?.max ?? null,
+      valor_sintetico: ff?.sintetico ?? null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", rodadaId);
+}
+
+export async function criarRodada(formData: FormData): Promise<void> {
+  const supabase = await createClient();
+  const titulo = String(formData.get("titulo") || "").trim();
+  const estagio = String(formData.get("estagio") || "pre_seed") as EstagioValuation;
+  const data_referencia = String(formData.get("data_referencia") || "").trim();
+  if (!titulo) return;
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const { data, error } = await supabase
+    .from("valuation_rodadas")
+    .insert({
+      titulo,
+      estagio,
+      ...(data_referencia ? { data_referencia } : {}),
+      criado_por: user?.id ?? null,
+    })
+    .select("id")
+    .single();
+  if (error || !data) return;
+
+  revalidatePath("/valuation");
+  redirect(`/valuation/${data.id}`);
+}
+
+export async function excluirRodada(id: string): Promise<void> {
+  const supabase = await createClient();
+  await supabase.from("valuation_rodadas").delete().eq("id", id);
+  revalidatePath("/valuation");
+  redirect("/valuation");
+}
+
+export type SalvarMetodoInput = {
+  rodadaId: string;
+  metodo: MetodoValuation;
+  valor: number | null;
+  peso: number;
+  incluir: boolean;
+  observacoes: string | null;
+  entradas?: Record<string, unknown>;
+};
+
+export async function salvarMetodo(input: SalvarMetodoInput): Promise<{ error: string | null }> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("valuation_metodos").upsert(
+    {
+      rodada_id: input.rodadaId,
+      metodo: input.metodo,
+      valor: input.valor,
+      peso: input.peso,
+      incluir: input.incluir,
+      observacoes: input.observacoes,
+      entradas: input.entradas ?? {},
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "rodada_id,metodo" },
+  );
+  if (error) return { error: "Não foi possível salvar o método." };
+  await recomputarRodada(supabase, input.rodadaId);
+  revalidatePath(`/valuation/${input.rodadaId}`);
+  revalidatePath("/valuation");
+  return { error: null };
+}
+
+export async function removerMetodo(rodadaId: string, metodo: MetodoValuation): Promise<{ error: string | null }> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("valuation_metodos").delete().eq("rodada_id", rodadaId).eq("metodo", metodo);
+  if (error) return { error: "Não foi possível remover o método." };
+  await recomputarRodada(supabase, rodadaId);
+  revalidatePath(`/valuation/${rodadaId}`);
+  revalidatePath("/valuation");
+  return { error: null };
+}

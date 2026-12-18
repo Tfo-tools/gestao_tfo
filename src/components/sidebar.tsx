@@ -121,6 +121,9 @@ function montarGrupos(cenarios: CenarioMenu[], papel: string): { titulo: string;
       titulo: "Planos",
       items: [
         { kind: "link", href: "/fomento", label: "Captação de Investimentos e Fomentos", icon: IconTrendingUp },
+        ...(papel === "socia"
+          ? [{ kind: "link" as const, href: "/valuation", label: "Valuation", icon: IconBarChart }]
+          : []),
         { kind: "link", href: "/indicadores", label: "Indicadores", icon: IconGauge },
         {
           kind: "link",
