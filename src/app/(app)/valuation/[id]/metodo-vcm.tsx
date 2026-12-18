@@ -10,6 +10,8 @@ export type VcmUIEntradas = {
   multMax?: number;
   taxaRetorno?: number;
   aporte?: number | null;
+  /** Taxa básica (Selic/CDI) só para a comparação no simulador — não entra no PDF. */
+  selicRef?: number;
 };
 
 export type ArrAno = { ano: number; arr: number };
@@ -19,7 +21,7 @@ function brl(v: number | null | undefined) {
   return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 }
 
-/** valor representativo do VCM para o Football Field (ponto médio da faixa presente). */
+/** valor representativo do VC: ponto médio do valor presente (pré-money, ou post se não houver aporte). */
 export function valorVcm(
   entradas: VcmUIEntradas,
   premissas: Premissa[],
@@ -51,6 +53,7 @@ function derivar(
   const multMax = entradas.multMax ?? multMaxPad;
   const taxaRetorno = entradas.taxaRetorno ?? (taxaMin + taxaMax) / 2;
   const aporte = entradas.aporte ?? null;
+  const selicRef = entradas.selicRef ?? 0.145;
 
   const arrHorizonte = arrPorAno.find((a) => a.ano === anoAlvo)?.arr ?? null;
   const anos = anoAlvo - anoReferencia;
@@ -60,7 +63,7 @@ function derivar(
     ? calcularVcm({ arrHorizonte: arrHorizonte as number, multMin, multMax, anos, taxaRetorno, aporte })
     : null;
 
-  return { taxaMin, taxaMax, multMinPad, multMaxPad, anoAlvo, multMin, multMax, taxaRetorno, aporte, arrHorizonte, anos, res };
+  return { taxaMin, taxaMax, multMinPad, multMaxPad, anoAlvo, multMin, multMax, taxaRetorno, aporte, selicRef, arrHorizonte, anos, res };
 }
 
 export function MetodoVcm({
@@ -165,8 +168,7 @@ export function MetodoVcm({
             <span className="text-[12px] text-text-muted">%</span>
           </div>
           <span className="text-[9.5px] text-text-faint">
-            benchmark {Math.round(d.taxaMin * 100)}–{Math.round(d.taxaMax * 100)}% a.a.
-            {d.anos > 0 ? ` · ≈ ${Math.pow(1 + d.taxaRetorno, d.anos).toFixed(1)}× o capital em ${d.anos} ${d.anos === 1 ? "ano" : "anos"}` : ""}
+            benchmark {Math.round(d.taxaMin * 100)}–{Math.round(d.taxaMax * 100)}% a.a. · Damodaran (2009)
           </span>
         </label>
         <label className="flex flex-col gap-0.5">
@@ -181,6 +183,47 @@ export function MetodoVcm({
             placeholder="—"
           />
         </label>
+      </div>
+
+      {/* Leitura da taxa: tradução em múltiplo do capital + comparação com a Selic (só no simulador) */}
+      <div className="rounded-lg border border-border-soft bg-bg p-3 text-[11px] leading-relaxed text-text-muted">
+        {d.anos > 0 && (
+          <p>
+            <span className="font-medium text-text">Tradução:</span> você oferece{" "}
+            <span className="font-mono">{Math.round(d.taxaRetorno * 100)}%</span> ao ano → promete devolver{" "}
+            <span className="font-mono font-semibold text-primary-deep">
+              ~{Math.pow(1 + d.taxaRetorno, d.anos).toFixed(1)}×
+            </span>{" "}
+            o capital em {d.anos} {d.anos === 1 ? "ano" : "anos"}.
+          </p>
+        )}
+        <p className="mt-1 text-[10px] text-text-faint">
+          Faixa de referência: Damodaran (2009), adotada na literatura brasileira (ex.: UFSC, 2021).
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border-soft pt-2 text-[10.5px]">
+          <span className="rounded bg-surface px-1.5 py-0.5 text-[9px] font-medium text-text-faint">
+            só no simulador — não entra no PDF
+          </span>
+          <span>comparando com a Selic/CDI de referência de</span>
+          <span className="flex items-center gap-0.5">
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              value={Math.round(d.selicRef * 1000) / 10}
+              onChange={(e) => set({ selicRef: e.target.value === "" ? 0 : Number(e.target.value) / 100 })}
+              className="input w-[64px] px-1 py-0.5 text-[10.5px]"
+            />
+            <span>% a.a.</span>
+          </span>
+          {d.selicRef > 0 && (
+            <span>
+              → prêmio de{" "}
+              <span className="font-mono font-semibold">~{Math.round((d.taxaRetorno - d.selicRef) * 100)} pontos</span> pelo
+              risco (≈ {(d.taxaRetorno / d.selicRef).toFixed(1)}× a taxa básica).
+            </span>
+          )}
+        </div>
       </div>
 
       {d.res ? (
@@ -206,7 +249,7 @@ export function MetodoVcm({
                 ? `${brl(d.res.presentePreMin)} – ${brl(d.res.presentePreMax)}`
                 : "informe o aporte"}
             </div>
-            <div className="mt-0.5 text-[9.5px] text-text-faint">post-money − aporte · é o que entra na faixa</div>
+            <div className="mt-0.5 text-[9.5px] text-text-faint">post-money − aporte · é o valor do método</div>
           </div>
         </div>
       ) : (
