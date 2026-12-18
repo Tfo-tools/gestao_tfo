@@ -4,6 +4,7 @@ import { useActionState, useRef, useState } from "react";
 import { criarLancamento, lerNotaDespesa, type DespesaFormState } from "./actions";
 import { BuscaConta } from "./busca-conta";
 import { PasteableFileInput } from "./pasteable-file-input";
+import { CamposDolar } from "./campos-dolar";
 import { DetalhePagamento, EfetivacaoPagamento, type ItemPagamento } from "./detalhe-pagamento";
 import type { MeioPagamento } from "./meios-pagamento-actions";
 
@@ -265,6 +266,7 @@ export function DespesaForm({
             </Field>
           )}
         </div>
+        <CamposDolar key={`dolar-${pagamentoKey}`} recorrente={recorrente} />
         {juros > 0.01 && (
           <p className="-mt-2 rounded-lg bg-danger-soft px-3 py-2 text-[11.5px] text-danger">
             ⚠ Diferença de R$ {juros.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} entre o valor pago e o da fatura — provavelmente

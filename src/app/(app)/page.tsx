@@ -26,7 +26,7 @@ const INTERNOS = [
   { nome: "Tarefas", descricao: "Projetos, situação e linha do tempo", href: "/tarefas" },
   { nome: "Agenda", descricao: "Reuniões, atas e compromissos", href: "/agenda" },
   { nome: "Custos", descricao: "Lançamentos, extrato e comprovantes", href: "/custos" },
-  { nome: "Plano", descricao: "Cenários, receita e indicadores", href: "/cenarios" },
+  { nome: "Plano", descricao: "Cenários, receita e indicadores", href: "/planos/cenarios" },
 ];
 
 const COR_URGENCIA: Record<Urgencia, string> = {

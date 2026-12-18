@@ -5,6 +5,7 @@ import { useAcaoEdicao } from "@/lib/use-acao-edicao";
 import { alternarRecorrente, excluirRecorrente } from "./actions";
 import { atualizarRecorrente, type DespesaFormState } from "../actions";
 import { categoriaDeConta, CATEGORIAS_NEGOCIO } from "@/lib/categoria-negocio";
+import { CamposDolar } from "../campos-dolar";
 
 type PlanoContas = { id: string; codigo: string; conta: string; tipo: string };
 
@@ -12,6 +13,7 @@ export type RecorrenteRowData = {
   id: string;
   descricao: string;
   valor: number;
+  valor_usd?: number | null;
   pagador: string | null;
   dia_do_mes: number;
   data_inicio: string;
@@ -121,6 +123,9 @@ export function RecorrenteRow({
               <label className="mb-1 block text-[10.5px] text-text-faint">Até quando (opcional)</label>
               <input name="data_fim" type="date" defaultValue={recorrente.data_fim ?? ""} className="input w-[150px]" />
             </div>
+            <div className="w-full max-w-[420px]">
+              <CamposDolar recorrente valorUsd={recorrente.valor_usd ?? null} />
+            </div>
             <button type="submit" disabled={pending} className="rounded-lg bg-wine-deep px-3 py-2 text-[12px] font-medium text-white disabled:opacity-60">
               {pending ? "…" : "Salvar"}
             </button>
@@ -141,7 +146,10 @@ export function RecorrenteRow({
         {recorrente.plano_contas ? `${recorrente.plano_contas.codigo} — ${recorrente.plano_contas.conta}` : "—"}
       </td>
       <td className="px-2 py-2.5 text-text-muted">{recorrente.produtoNomes.length > 0 ? recorrente.produtoNomes.join(", ") : "—"}</td>
-      <td className="px-2 py-2.5 text-right font-mono">{formatBRL(Number(recorrente.valor))}</td>
+      <td className="px-2 py-2.5 text-right font-mono">
+        {formatBRL(Number(recorrente.valor))}
+        {recorrente.valor_usd != null && <div className="text-[10.5px] text-text-faint">US$ {Number(recorrente.valor_usd).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</div>}
+      </td>
       <td className="px-2 py-2.5 text-center font-mono">{recorrente.dia_do_mes}</td>
       <td className="px-2 py-2.5 font-mono text-text-muted">{formatDate(recorrente.data_inicio)}</td>
       <td className="px-2 py-2.5 text-center">

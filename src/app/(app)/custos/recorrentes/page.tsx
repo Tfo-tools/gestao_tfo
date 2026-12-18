@@ -18,7 +18,7 @@ export default async function RecorrentesPage({
     supabase
       .from("despesas_recorrentes")
       .select(
-        "id, descricao, valor, pagador, dia_do_mes, ativo, data_inicio, data_fim, plano_contas_id, plano_contas:plano_contas_id(codigo, conta), despesa_recorrente_produtos(produtos(id, nome))",
+        "id, descricao, valor, valor_usd, pagador, dia_do_mes, ativo, data_inicio, data_fim, plano_contas_id, plano_contas:plano_contas_id(codigo, conta), despesa_recorrente_produtos(produtos(id, nome))",
       )
       .order("descricao"),
   ]);
@@ -68,6 +68,7 @@ export default async function RecorrentesPage({
             id: rr.id,
             descricao: rr.descricao,
             valor: rr.valor,
+            valor_usd: rr.valor_usd ?? null,
             pagador: rr.pagador,
             dia_do_mes: rr.dia_do_mes,
             data_inicio: rr.data_inicio,

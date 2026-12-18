@@ -26,7 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // acesso direto a cada plano, sem passar pela tela de criação de cenários.
   const { data: cenarios } = semCenarios
     ? { data: [] }
-    : await supabase.from("cenarios").select("id, nome, is_base").order("created_at");
+    : await supabase.from("pm_planos").select("id, nome, is_base").order("created_at");
 
   return (
     <div className="flex min-h-screen bg-bg">
