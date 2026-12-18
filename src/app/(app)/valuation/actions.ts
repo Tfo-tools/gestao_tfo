@@ -3,25 +3,24 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { footballField, type EstagioValuation, type MetodoValuation } from "@/lib/valuation";
+import { resultadoRodada, type EstagioValuation, type MetodoValuation } from "@/lib/valuation";
 
 type SupabaseServer = Awaited<ReturnType<typeof createClient>>;
 
-/** Recalcula a faixa consolidada (Football Field) da rodada a partir dos métodos incluídos. */
+/** Recalcula o resultado da rodada (valor do método escolhido) a partir dos métodos marcados. */
 async function recomputarRodada(supabase: SupabaseServer, rodadaId: string): Promise<void> {
-  const { data } = await supabase.from("valuation_metodos").select("valor, peso, incluir").eq("rodada_id", rodadaId);
-  const metodos = ((data ?? []) as { valor: number | null; peso: number | null; incluir: boolean }[]).map((m) => ({
+  const { data } = await supabase.from("valuation_metodos").select("valor, incluir").eq("rodada_id", rodadaId);
+  const metodos = ((data ?? []) as { valor: number | null; incluir: boolean }[]).map((m) => ({
     valor: m.valor == null ? null : Number(m.valor),
-    peso: Number(m.peso ?? 1),
     incluir: m.incluir,
   }));
-  const ff = footballField(metodos);
+  const r = resultadoRodada(metodos);
   await supabase
     .from("valuation_rodadas")
     .update({
-      faixa_min: ff?.min ?? null,
-      faixa_max: ff?.max ?? null,
-      valor_sintetico: ff?.sintetico ?? null,
+      faixa_min: r.min,
+      faixa_max: r.max,
+      valor_sintetico: r.valor,
       updated_at: new Date().toISOString(),
     })
     .eq("id", rodadaId);
@@ -86,7 +85,7 @@ export type SalvarMetodoInput = {
   rodadaId: string;
   metodo: MetodoValuation;
   valor: number | null;
-  peso: number;
+  peso?: number;
   incluir: boolean;
   observacoes: string | null;
   entradas?: Record<string, unknown>;
@@ -99,7 +98,7 @@ export async function salvarMetodo(input: SalvarMetodoInput): Promise<{ error: s
       rodada_id: input.rodadaId,
       metodo: input.metodo,
       valor: input.valor,
-      peso: input.peso,
+      peso: input.peso ?? 1,
       incluir: input.incluir,
       observacoes: input.observacoes,
       entradas: input.entradas ?? {},

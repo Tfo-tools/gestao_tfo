@@ -36,15 +36,15 @@ export default async function RodadaPdfPage({ params }: { params: Promise<{ id: 
 
   const [{ data: rodada }, { data: metodosRaw }, { data: premissasRaw }] = await Promise.all([
     supabase.from("valuation_rodadas").select("*").eq("id", id).single(),
-    supabase.from("valuation_metodos").select("metodo, valor, peso, incluir, observacoes").eq("rodada_id", id),
+    supabase.from("valuation_metodos").select("metodo, valor, incluir, observacoes").eq("rodada_id", id),
     supabase.from("valuation_premissas").select("*").eq("ativo", true),
   ]);
 
   if (!rodada) redirect("/valuation");
 
   const estagio = rodada.estagio as EstagioValuation;
-  const metodos = ((metodosRaw ?? []) as { metodo: string; valor: number | null; peso: number | null; incluir: boolean; observacoes: string | null }[])
-    .map((m) => ({ ...m, valor: m.valor == null ? null : Number(m.valor), peso: Number(m.peso ?? 1) }))
+  const metodos = ((metodosRaw ?? []) as { metodo: string; valor: number | null; incluir: boolean; observacoes: string | null }[])
+    .map((m) => ({ ...m, valor: m.valor == null ? null : Number(m.valor) }))
     .filter((m) => m.incluir && m.valor != null)
     .sort((a, b) => (b.valor ?? 0) - (a.valor ?? 0));
   const premissas = ((premissasRaw ?? []) as Premissa[]).map((p) => ({ ...p, valor: Number(p.valor) }));
@@ -87,25 +87,27 @@ export default async function RodadaPdfPage({ params }: { params: Promise<{ id: 
           </div>
         </div>
 
-        {/* Faixa consolidada */}
+        {/* Valuation (pré-money) */}
         <div className="mb-6">
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#777]">Valuation (faixa consolidada)</div>
-          {rodada.valor_sintetico != null ? (
-            <div className="flex flex-wrap items-end gap-8">
-              <div>
-                <div className="text-[10.5px] text-[#777]">Valor síntese (pré-money)</div>
-                <div className="font-mono text-[26px] font-bold">{brl(Number(rodada.valor_sintetico))}</div>
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#777]">Valuation (pré-money)</div>
+          {metodos.length === 1 ? (
+            <div>
+              <div className="text-[10.5px] text-[#777]">
+                {METODOS[metodos[0].metodo as MetodoValuation]?.rotulo ?? metodos[0].metodo}
               </div>
-              <div>
-                <div className="text-[10.5px] text-[#777]">Faixa de negociação</div>
-                <div className="font-mono text-[16px]">
-                  {brl(Number(rodada.faixa_min))} – {brl(Number(rodada.faixa_max))}
-                </div>
+              <div className="font-mono text-[26px] font-bold">{brl(metodos[0].valor)}</div>
+            </div>
+          ) : metodos.length > 1 ? (
+            <div>
+              <div className="text-[10.5px] text-[#777]">Faixa entre os métodos aplicados</div>
+              <div className="font-mono text-[22px] font-bold">
+                {brl(Math.min(...metodos.map((m) => m.valor as number)))} –{" "}
+                {brl(Math.max(...metodos.map((m) => m.valor as number)))}
               </div>
             </div>
           ) : (
             <div className="text-[12px] text-[#777]">
-              Nenhum método incluído ainda. Marque “incluir na faixa” nos métodos e salve antes de gerar o PDF.
+              Nenhum método marcado. Marque “usar no PDF” no método e salve antes de gerar o PDF.
             </div>
           )}
         </div>
@@ -120,7 +122,6 @@ export default async function RodadaPdfPage({ params }: { params: Promise<{ id: 
                   <th className="py-1.5">Método</th>
                   <th className="py-1.5">Papel</th>
                   <th className="py-1.5 text-right">Pré-money</th>
-                  <th className="py-1.5 text-right">Peso</th>
                 </tr>
               </thead>
               <tbody>
@@ -129,7 +130,6 @@ export default async function RodadaPdfPage({ params }: { params: Promise<{ id: 
                     <td className="py-1.5">{METODOS[m.metodo as MetodoValuation]?.rotulo ?? m.metodo}</td>
                     <td className="py-1.5 text-[#555]">{papelDe(m.metodo)}</td>
                     <td className="py-1.5 text-right font-mono">{brl(m.valor)}</td>
-                    <td className="py-1.5 text-right font-mono">{m.peso}</td>
                   </tr>
                 ))}
               </tbody>
@@ -137,9 +137,6 @@ export default async function RodadaPdfPage({ params }: { params: Promise<{ id: 
           ) : (
             <div className="text-[12px] text-[#777]">Nenhum método marcado para incluir.</div>
           )}
-          <div className="mt-2 text-[10.5px] text-[#888]">
-            O valor síntese é a média dos métodos incluídos, ponderada pelos pesos (triangulação / Football Field).
-          </div>
         </div>
 
         {/* Premissas com fonte */}

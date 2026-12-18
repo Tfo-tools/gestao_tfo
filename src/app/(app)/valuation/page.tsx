@@ -49,8 +49,9 @@ export default async function ValuationPage() {
       <div>
         <h1 className="font-heading text-[22px] font-semibold">Valuation</h1>
         <p className="mt-1 max-w-3xl text-[13px] text-text-muted">
-          Valuation da empresa por estágio, triangulando vários métodos numa faixa (Football Field). Cada rodada guarda o
-          estágio, os métodos usados e as premissas de mercado — número da TFO (ARR, receita) vem do plano, nunca estimado.
+          Valuation da empresa por estágio. Cada rodada guarda o estágio, o método usado e as premissas de mercado —
+          número da TFO (ARR, receita) vem do plano, nunca estimado. Você pode criar uma rodada por método e nomear cada
+          uma por ele (ex: &ldquo;WOW — Mútuo Conversível&rdquo;).
         </p>
       </div>
 
@@ -103,15 +104,17 @@ export default async function ValuationPage() {
               </Link>
               <div className="flex items-center gap-4">
                 <Link href={`/valuation/${r.id}`} className="text-right">
-                  {r.valor_sintetico != null ? (
-                    <>
-                      <div className="font-mono text-[15px] font-bold text-primary-deep">{formatBRL(r.valor_sintetico)}</div>
-                      <div className="text-[11px] text-text-faint">
-                        faixa {formatBRL(r.faixa_min)} – {formatBRL(r.faixa_max)}
-                      </div>
-                    </>
-                  ) : (
+                  {r.faixa_min == null ? (
                     <span className="text-[11.5px] text-text-faint">sem métodos ainda</span>
+                  ) : r.faixa_min === r.faixa_max ? (
+                    <div className="font-mono text-[15px] font-bold text-primary-deep">{formatBRL(r.faixa_min)}</div>
+                  ) : (
+                    <>
+                      <div className="font-mono text-[15px] font-bold text-primary-deep">
+                        {formatBRL(r.faixa_min)} – {formatBRL(r.faixa_max)}
+                      </div>
+                      <div className="text-[11px] text-text-faint">faixa entre métodos</div>
+                    </>
                   )}
                 </Link>
                 <RodadaAcoes id={r.id} />
