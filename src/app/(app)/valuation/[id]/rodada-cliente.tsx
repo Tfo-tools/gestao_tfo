@@ -14,6 +14,7 @@ import { salvarMetodo } from "../actions";
 import { MetodoBerkus, calcularBerkusPremissas, type BerkusEntradas } from "./metodo-berkus";
 import { MetodoScorecard, medianaDoEstagio, type ScorecardUIEntradas } from "./metodo-scorecard";
 import { MetodoRfs, type RfsUIEntradas } from "./metodo-rfs";
+import { MetodoVcm, valorVcm, type ArrAno, type VcmUIEntradas } from "./metodo-vcm";
 
 export type MetodoSalvo = {
   metodo: MetodoValuation;
@@ -86,11 +87,15 @@ export function RodadaCliente({
   estagio,
   metodosSalvos,
   premissas,
+  arrPorAno,
+  anoReferencia,
 }: {
   rodadaId: string;
   estagio: EstagioValuation;
   metodosSalvos: MetodoSalvo[];
   premissas: Premissa[];
+  arrPorAno: ArrAno[];
+  anoReferencia: number;
 }) {
   const metodosDoEstagio = METODOS_POR_ESTAGIO[estagio] ?? [];
   const salvosMap = useMemo(() => new Map(metodosSalvos.map((m) => [m.metodo, m])), [metodosSalvos]);
@@ -100,7 +105,9 @@ export function RodadaCliente({
     const iniciar = (metodo: MetodoValuation) => {
       const s = salvosMap.get(metodo);
       const entradas = normalizarEntradas(metodo, (s?.entradas as Record<string, unknown>) ?? {});
-      const valorCalc = GUIADOS.includes(metodo) ? calcularGuiado(metodo, entradas, premissas, estagio) : (s?.valor ?? null);
+      let valorCalc: number | null = s?.valor ?? null;
+      if (GUIADOS.includes(metodo)) valorCalc = calcularGuiado(metodo, entradas, premissas, estagio);
+      else if (metodo === "vcm") valorCalc = valorVcm(entradas as VcmUIEntradas, premissas, estagio, arrPorAno, anoReferencia);
       o[metodo] = {
         valor: s?.valor ?? valorCalc,
         peso: s?.peso ?? 1,
@@ -110,6 +117,7 @@ export function RodadaCliente({
       };
     };
     for (const { metodo } of metodosDoEstagio) iniciar(metodo);
+    iniciar("vcm"); // VCM disponível em qualquer estágio (projeção para o investidor)
     for (const s of metodosSalvos) if (!o[s.metodo]) iniciar(s.metodo);
     return o;
   });
@@ -123,11 +131,14 @@ export function RodadaCliente({
     [estado],
   );
 
-  const chavesExtra = metodosSalvos.map((m) => m.metodo).filter((m) => !metodosDoEstagio.some((x) => x.metodo === m));
+  const chavesExtra = metodosSalvos
+    .map((m) => m.metodo)
+    .filter((m) => m !== "vcm" && !metodosDoEstagio.some((x) => x.metodo === m));
   const linhas: { metodo: MetodoValuation; papel: string }[] = [
-    ...metodosDoEstagio.map((m) => ({ metodo: m.metodo, papel: m.papel as string })),
+    ...metodosDoEstagio.filter((m) => m.metodo !== "vcm").map((m) => ({ metodo: m.metodo, papel: m.papel as string })),
     ...chavesExtra.map((m) => ({ metodo: m, papel: "fora do estágio" })),
   ];
+  const vcm = estado["vcm"];
 
   function mudar(metodo: MetodoValuation, patch: Partial<EstadoMetodo>) {
     setEstado((e) => ({ ...e, [metodo]: { ...e[metodo], ...patch } }));
@@ -300,6 +311,67 @@ export function RodadaCliente({
           );
         })}
       </div>
+
+      {/* VCM — projeção para o investidor (qualquer estágio) */}
+      {vcm && (
+        <div className="rounded-xl border border-border bg-surface p-5">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <span className="text-[13.5px] font-semibold">{METODOS.vcm.rotulo}</span>
+            <span className="rounded-full bg-bg px-2 py-0.5 text-[10px] font-medium text-text-muted">projeção futura</span>
+            <span className="text-[10.5px] text-text-faint">{METODOS.vcm.fonte}</span>
+          </div>
+          <MetodoVcm
+            premissas={premissas}
+            estagio={estagio}
+            arrPorAno={arrPorAno}
+            anoReferencia={anoReferencia}
+            entradas={vcm.entradas as VcmUIEntradas}
+            onChange={(entradas, valor) => {
+              setEstado((e) => ({ ...e, vcm: { ...e.vcm, entradas, valor } }));
+              setSalvo(null);
+            }}
+          />
+          <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border-soft pt-3">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[10px] text-text-faint">Pré-money presente (síntese)</span>
+              <span className="font-mono text-[15px] font-semibold text-primary-deep">{brl(vcm.valor)}</span>
+            </div>
+            <label className="flex items-center gap-1.5 text-[12px] text-text-muted">
+              <input type="checkbox" checked={vcm.incluir} onChange={(ev) => mudar("vcm", { incluir: ev.target.checked })} />
+              incluir na faixa
+            </label>
+            <label className="flex flex-col gap-0.5">
+              <span className="text-[10px] text-text-faint">Peso</span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                value={vcm.peso}
+                onChange={(ev) => mudar("vcm", { peso: ev.target.value === "" ? 0 : Number(ev.target.value) })}
+                className="input w-[80px]"
+              />
+            </label>
+            <label className="flex min-w-[160px] flex-1 flex-col gap-0.5">
+              <span className="text-[10px] text-text-faint">Observação</span>
+              <input
+                type="text"
+                value={vcm.obs}
+                onChange={(ev) => mudar("vcm", { obs: ev.target.value })}
+                className="input w-full"
+                placeholder="ex.: cenário do programa X, ano-alvo 3"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={pendente && salvando === "vcm"}
+              onClick={() => salvar("vcm")}
+              className="rounded-lg border border-border px-3 py-2 text-[12px] font-medium text-primary-deep disabled:opacity-60"
+            >
+              {salvando === "vcm" ? "Salvando…" : salvo === "vcm" ? "Salvo ✓" : "Salvar"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Premissas de mercado (leitura por enquanto) */}
       <div className="rounded-xl border border-border bg-surface p-5">

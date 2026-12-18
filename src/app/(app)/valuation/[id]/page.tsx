@@ -21,11 +21,39 @@ export default async function RodadaValuationPage({ params }: { params: Promise<
     : { data: null };
   if (perfil?.papel !== "socia") redirect("/");
 
-  const [{ data: rodada }, { data: metodosRaw }, { data: premissasRaw }] = await Promise.all([
+  const [{ data: rodada }, { data: metodosRaw }, { data: premissasRaw }, { data: cenarioBase }] = await Promise.all([
     supabase.from("valuation_rodadas").select("*").eq("id", id).single(),
     supabase.from("valuation_metodos").select("metodo, valor, peso, incluir, observacoes, entradas").eq("rodada_id", id),
     supabase.from("valuation_premissas").select("*").eq("ativo", true),
+    supabase.from("cenarios").select("id").eq("is_base", true).maybeSingle(),
   ]);
+
+  // ARR projetado por ano (dezembro/último mês × 12) do cenário Base — número do plano, nunca estimado aqui.
+  let arrPorAno: { ano: number; arr: number }[] = [];
+  if (cenarioBase?.id) {
+    const { data: sim } = await supabase
+      .from("simulacao_mensal")
+      .select("mes_referencia, mrr")
+      .eq("cenario_id", cenarioBase.id);
+    const ultimoMrrDoAno = new Map<number, { mes: string; mrr: number }>();
+    for (const r of (sim ?? []) as { mes_referencia: string; mrr: number | null }[]) {
+      const mes = r.mes_referencia.slice(0, 7);
+      const ano = Number(mes.slice(0, 4));
+      const prev = ultimoMrrDoAno.get(ano);
+      const mrr = Number(r.mrr ?? 0);
+      if (!prev || mes > prev.mes) ultimoMrrDoAno.set(ano, { mes, mrr });
+      else if (mes === prev.mes) ultimoMrrDoAno.set(ano, { mes, mrr: prev.mrr + mrr });
+    }
+    // soma do MRR dentro do mês mais recente de cada ano (produtos somados)
+    const somaMrrMes = new Map<string, number>();
+    for (const r of (sim ?? []) as { mes_referencia: string; mrr: number | null }[]) {
+      const mes = r.mes_referencia.slice(0, 7);
+      somaMrrMes.set(mes, (somaMrrMes.get(mes) ?? 0) + Number(r.mrr ?? 0));
+    }
+    arrPorAno = [...ultimoMrrDoAno.entries()]
+      .map(([ano, { mes }]) => ({ ano, arr: (somaMrrMes.get(mes) ?? 0) * 12 }))
+      .sort((a, b) => a.ano - b.ano);
+  }
 
   if (!rodada) {
     return (
@@ -70,6 +98,8 @@ export default async function RodadaValuationPage({ params }: { params: Promise<
         estagio={rodada.estagio as EstagioValuation}
         metodosSalvos={metodos}
         premissas={premissas}
+        arrPorAno={arrPorAno}
+        anoReferencia={Number(rodada.data_referencia.slice(0, 4))}
       />
     </div>
   );
