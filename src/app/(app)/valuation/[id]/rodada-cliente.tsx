@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import {
   ESTAGIOS,
-  footballField,
   INTRO_ESTAGIO,
   METODO_INFO,
   METODOS,
@@ -42,13 +41,25 @@ export type MetodoSalvo = {
 export type Plano = { id: string; nome: string; isBase: boolean; arrPorAno: ArrAno[] };
 
 type EstadoMetodo = {
-  peso: number;
   incluir: boolean;
   obs: string;
   entradas: Record<string, unknown>;
   /** Valor digitado à mão — usado só pelos métodos sem calculador. */
   valorManual: number | null;
 };
+
+/** Nome da simulação no formato "programa + método" (troca o sufixo de método se já houver). */
+function nomePorMetodo(titulo: string, metodo: MetodoValuation): string {
+  let base = titulo.trim();
+  for (const m of Object.values(METODOS)) {
+    const suf = ` - ${m.rotulo}`;
+    if (base.endsWith(suf)) {
+      base = base.slice(0, -suf.length);
+      break;
+    }
+  }
+  return `${base} - ${METODOS[metodo].rotulo}`;
+}
 
 const GUIADOS: MetodoValuation[] = ["berkus", "scorecard", "rfs"];
 /** Métodos com calculador: o valor é derivado das entradas (reage a estágio/plano). */
@@ -197,7 +208,6 @@ export function RodadaCliente({
     for (const metodo of Object.keys(METODO_INFO) as MetodoValuation[]) {
       const s = salvosMap.get(metodo);
       o[metodo] = {
-        peso: s?.peso ?? 1,
         incluir: s?.incluir ?? false,
         obs: s?.observacoes ?? "",
         entradas: normalizarEntradas(metodo, (s?.entradas as Record<string, unknown>) ?? {}),
@@ -222,10 +232,6 @@ export function RodadaCliente({
   const valores: Record<string, number | null> = {};
   for (const metodo of Object.keys(estado)) valores[metodo] = valorEfetivo(metodo as MetodoValuation, estado[metodo]);
 
-  const ff = footballField(
-    Object.entries(estado).map(([metodo, st]) => ({ valor: valores[metodo], peso: st.peso, incluir: st.incluir })),
-  );
-
   function mudar(metodo: MetodoValuation, patch: Partial<EstadoMetodo>) {
     setEstado((e) => ({ ...e, [metodo]: { ...e[metodo], ...patch } }));
     setSalvo(null);
@@ -244,13 +250,21 @@ export function RodadaCliente({
         rodadaId,
         metodo,
         valor,
-        peso: est.peso,
         incluir: est.incluir,
         observacoes: est.obs.trim() || null,
         entradas: est.entradas,
       });
       setSalvando(null);
       if (!r.error) setSalvo(metodo);
+    });
+  }
+
+  function salvarComNome(metodo: MetodoValuation) {
+    const novoTitulo = nomePorMetodo(tituloLocal, metodo);
+    setTituloLocal(novoTitulo);
+    salvar(metodo);
+    startRodada(() => {
+      void atualizarRodada(rodadaId, { titulo: novoTitulo });
     });
   }
 
@@ -364,34 +378,6 @@ export function RodadaCliente({
         </div>
       </div>
 
-      {/* Football Field consolidado */}
-      <div className="rounded-xl border border-border bg-surface p-5">
-        <h2 className="mb-1 font-heading text-[14px] font-semibold">Faixa consolidada (Football Field)</h2>
-        <p className="mb-3 text-[11.5px] text-text-muted">
-          A faixa a apresentar. Ela se forma com os métodos que você marcar &quot;incluir&quot; ao preencher. Salve cada método
-          antes de baixar o PDF.
-        </p>
-        {ff ? (
-          <div className="flex flex-wrap items-end gap-6">
-            <div>
-              <div className="text-[10.5px] text-text-faint">Valor síntese (ponderado)</div>
-              <div className="font-mono text-[22px] font-bold text-primary-deep">{brl(ff.sintetico)}</div>
-            </div>
-            <div>
-              <div className="text-[10.5px] text-text-faint">Faixa</div>
-              <div className="font-mono text-[15px]">
-                {brl(ff.min)} <span className="text-text-faint">–</span> {brl(ff.max)}
-              </div>
-            </div>
-            <div className="text-[11px] text-text-faint">{ff.n} método(s) incluído(s)</div>
-          </div>
-        ) : (
-          <p className="text-[12.5px] text-text-faint">
-            Nenhum método incluído ainda. Escolha o estágio, depois um método, preencha e marque &quot;incluir na faixa&quot;.
-          </p>
-        )}
-      </div>
-
       {/* Planejamento usado (afeta VC e Múltiplos de Receita) */}
       {planos.length > 0 && (
         <div className="rounded-xl border border-border bg-surface p-4">
@@ -467,7 +453,7 @@ export function RodadaCliente({
                     )}
                     {st?.incluir && (
                       <span className="rounded-full bg-success-soft px-2 py-0.5 text-[9.5px] font-medium text-success">
-                        na faixa
+                        no PDF
                       </span>
                     )}
                   </div>
@@ -600,18 +586,7 @@ export function RodadaCliente({
                     checked={e.incluir}
                     onChange={(ev) => mudar(metodoAtivo, { incluir: ev.target.checked })}
                   />
-                  incluir na faixa
-                </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-text-faint">Peso</span>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    value={e.peso}
-                    onChange={(ev) => mudar(metodoAtivo, { peso: ev.target.value === "" ? 0 : Number(ev.target.value) })}
-                    className="input w-[80px]"
-                  />
+                  usar no PDF
                 </label>
                 <label className="flex min-w-[160px] flex-1 flex-col gap-0.5">
                   <span className="text-[10px] text-text-faint">Observação</span>
@@ -627,9 +602,18 @@ export function RodadaCliente({
                   type="button"
                   disabled={pendenteSalvar && salvando === metodoAtivo}
                   onClick={() => salvar(metodoAtivo)}
-                  className="rounded-lg bg-primary px-3.5 py-2 text-[12px] font-medium text-white disabled:opacity-60"
+                  className="rounded-lg border border-primary px-3.5 py-2 text-[12px] font-medium text-primary-deep disabled:opacity-60"
                 >
                   {salvando === metodoAtivo ? "Salvando…" : salvo === metodoAtivo ? "Salvo ✓" : "Salvar"}
+                </button>
+                <button
+                  type="button"
+                  disabled={pendenteSalvar && salvando === metodoAtivo}
+                  onClick={() => salvarComNome(metodoAtivo)}
+                  className="rounded-lg bg-primary px-3.5 py-2 text-[12px] font-medium text-white disabled:opacity-60"
+                  title={`Salva e renomeia para "${nomePorMetodo(tituloLocal, metodoAtivo)}"`}
+                >
+                  Salvar e nomear por método
                 </button>
               </div>
             </div>

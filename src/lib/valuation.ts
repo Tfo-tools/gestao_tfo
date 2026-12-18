@@ -250,7 +250,6 @@ export const INTRO_ESTAGIO: Record<EstagioValuation, string> = {
 export const FAIXA_MERCADO: Record<string, string> = {
   diluicao_participacao: "Faixa usual numa rodada inicial: 10% a 20% de participação.",
   vcm_multiplo: "EV/Receita de saída costuma ficar entre 3× e 10× (3×–6× com juros altos).",
-  vcm_retorno: "Fundos de seed costumam mirar retorno de 10× a 30× o capital no período (alto risco).",
   multiplo_receita: "SaaS de bom a alto desempenho: 3× a 10× o ARR (mais perto de 3×–6× com Selic alta).",
   // mutuo_* sem faixa: não há fonte nacional à altura para desconto/cap — [LACUNA].
 };
@@ -323,21 +322,23 @@ export function premissaValor(
   return escolhida ? escolhida.valor : null;
 }
 
-// ── Football Field: triangulação dos métodos incluídos ──────────────────────────────────────────
-export type FootballField = { min: number; max: number; sintetico: number; n: number } | null;
+// ── Resultado da rodada: o valor do método escolhido para o PDF ───────────────────────────────────
+export type ResultadoRodada = { valor: number | null; min: number | null; max: number | null; n: number };
 
 /**
- * A faixa consolidada: menor e maior pré-money entre os métodos incluídos, e o valor sintético =
- * média ponderada pelos pesos (é a "VALUATION SINTÉTICO" da matriz de triangulação do guia, cap. 5).
+ * Resume os métodos marcados para o PDF. Modelo "um método por simulação": com um método marcado,
+ * o valor é o dele; com mais de um (comparação eventual), guarda só a faixa min–max, sem média
+ * ponderada — não há mais peso nem valor sintético.
  */
-export function footballField(metodos: { valor: number | null; peso: number; incluir: boolean }[]): FootballField {
-  const validos = metodos.filter(
-    (m): m is { valor: number; peso: number; incluir: boolean } =>
-      m.incluir && m.valor != null && Number.isFinite(m.valor) && m.peso > 0,
-  );
-  if (validos.length === 0) return null;
-  const valores = validos.map((m) => m.valor);
-  const somaPeso = validos.reduce((s, m) => s + m.peso, 0);
-  const sintetico = validos.reduce((s, m) => s + m.valor * m.peso, 0) / somaPeso;
-  return { min: Math.min(...valores), max: Math.max(...valores), sintetico, n: validos.length };
+export function resultadoRodada(metodos: { valor: number | null; incluir: boolean }[]): ResultadoRodada {
+  const validos = metodos
+    .filter((m) => m.incluir && m.valor != null && Number.isFinite(m.valor))
+    .map((m) => m.valor as number);
+  if (validos.length === 0) return { valor: null, min: null, max: null, n: 0 };
+  return {
+    valor: validos.length === 1 ? validos[0] : null,
+    min: Math.min(...validos),
+    max: Math.max(...validos),
+    n: validos.length,
+  };
 }

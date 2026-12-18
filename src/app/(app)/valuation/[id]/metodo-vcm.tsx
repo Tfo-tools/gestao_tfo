@@ -152,17 +152,21 @@ export function MetodoVcm({
           <span className="text-[9.5px] text-text-faint">{FAIXA_MERCADO.vcm_multiplo}</span>
         </label>
         <label className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-text-faint">Taxa de retorno-alvo (a.a.)</span>
-          <input
-            type="number"
-            step="0.05"
-            min="0"
-            value={d.taxaRetorno}
-            onChange={(e) => set({ taxaRetorno: Number(e.target.value) })}
-            className="input w-[110px]"
-          />
+          <span className="text-[10px] text-text-faint">Taxa de retorno-alvo (% a.a.)</span>
+          <div className="flex items-center gap-1">
+            <input
+              type="number"
+              step="5"
+              min="0"
+              value={Math.round(d.taxaRetorno * 100)}
+              onChange={(e) => set({ taxaRetorno: (e.target.value === "" ? 0 : Number(e.target.value)) / 100 })}
+              className="input w-[90px]"
+            />
+            <span className="text-[12px] text-text-muted">%</span>
+          </div>
           <span className="text-[9.5px] text-text-faint">
-            benchmark {Math.round(d.taxaMin * 100)}–{Math.round(d.taxaMax * 100)}% a.a. · {FAIXA_MERCADO.vcm_retorno}
+            benchmark {Math.round(d.taxaMin * 100)}–{Math.round(d.taxaMax * 100)}% a.a.
+            {d.anos > 0 ? ` · ≈ ${Math.pow(1 + d.taxaRetorno, d.anos).toFixed(1)}× o capital em ${d.anos} ${d.anos === 1 ? "ano" : "anos"}` : ""}
           </span>
         </label>
         <label className="flex flex-col gap-0.5">
