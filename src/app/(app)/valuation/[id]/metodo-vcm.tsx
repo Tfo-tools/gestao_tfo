@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { premissaValor, type EstagioValuation, type Premissa } from "@/lib/valuation";
+import { FAIXA_MERCADO, premissaValor, type EstagioValuation, type Premissa } from "@/lib/valuation";
 import { calcularVcm } from "@/lib/valuation-metodos";
 
 export type VcmUIEntradas = {
@@ -149,6 +149,7 @@ export function MetodoVcm({
             onChange={(e) => set({ multMax: Number(e.target.value) })}
             className="input w-[90px]"
           />
+          <span className="text-[9.5px] text-text-faint">{FAIXA_MERCADO.vcm_multiplo}</span>
         </label>
         <label className="flex flex-col gap-0.5">
           <span className="text-[10px] text-text-faint">Taxa de retorno-alvo (a.a.)</span>
@@ -161,7 +162,7 @@ export function MetodoVcm({
             className="input w-[110px]"
           />
           <span className="text-[9.5px] text-text-faint">
-            benchmark {Math.round(d.taxaMin * 100)}–{Math.round(d.taxaMax * 100)}%
+            benchmark {Math.round(d.taxaMin * 100)}–{Math.round(d.taxaMax * 100)}% a.a. · {FAIXA_MERCADO.vcm_retorno}
           </span>
         </label>
         <label className="flex flex-col gap-0.5">

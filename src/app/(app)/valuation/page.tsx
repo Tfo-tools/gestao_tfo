@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { criarRodada } from "./actions";
+import { RodadaAcoes } from "./rodada-acoes";
 import { ESTAGIOS, ROTULO_ESTAGIO, type EstagioValuation } from "@/lib/valuation";
 
 export const dynamic = "force-dynamic";
@@ -84,12 +85,11 @@ export default async function ValuationPage() {
       ) : (
         <div className="flex flex-col gap-2">
           {rodadas.map((r) => (
-            <Link
+            <div
               key={r.id}
-              href={`/valuation/${r.id}`}
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 hover:border-primary-fill"
             >
-              <div className="min-w-0">
+              <Link href={`/valuation/${r.id}`} className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="text-[14px] font-semibold">{r.titulo}</span>
                   <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[10.5px] font-medium text-primary-deep">
@@ -100,20 +100,23 @@ export default async function ValuationPage() {
                   )}
                 </div>
                 <div className="mt-0.5 text-[11.5px] text-text-faint">{formatData(r.data_referencia)}</div>
+              </Link>
+              <div className="flex items-center gap-4">
+                <Link href={`/valuation/${r.id}`} className="text-right">
+                  {r.valor_sintetico != null ? (
+                    <>
+                      <div className="font-mono text-[15px] font-bold text-primary-deep">{formatBRL(r.valor_sintetico)}</div>
+                      <div className="text-[11px] text-text-faint">
+                        faixa {formatBRL(r.faixa_min)} – {formatBRL(r.faixa_max)}
+                      </div>
+                    </>
+                  ) : (
+                    <span className="text-[11.5px] text-text-faint">sem métodos ainda</span>
+                  )}
+                </Link>
+                <RodadaAcoes id={r.id} />
               </div>
-              <div className="text-right">
-                {r.valor_sintetico != null ? (
-                  <>
-                    <div className="font-mono text-[15px] font-bold text-primary-deep">{formatBRL(r.valor_sintetico)}</div>
-                    <div className="text-[11px] text-text-faint">
-                      faixa {formatBRL(r.faixa_min)} – {formatBRL(r.faixa_max)}
-                    </div>
-                  </>
-                ) : (
-                  <span className="text-[11.5px] text-text-faint">sem métodos ainda</span>
-                )}
-              </div>
-            </Link>
+            </div>
           ))}
         </div>
       )}
