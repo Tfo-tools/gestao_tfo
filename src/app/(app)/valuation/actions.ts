@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { resultadoRodada, type EstagioValuation, type MetodoValuation } from "@/lib/valuation";
+import { resultadoRodada, ROTULO_ESTAGIO, type EstagioValuation, type MetodoValuation } from "@/lib/valuation";
 
 type SupabaseServer = Awaited<ReturnType<typeof createClient>>;
 
@@ -28,10 +28,15 @@ async function recomputarRodada(supabase: SupabaseServer, rodadaId: string): Pro
 
 export async function criarRodada(formData: FormData): Promise<void> {
   const supabase = await createClient();
-  const titulo = String(formData.get("titulo") || "").trim();
   const estagio = String(formData.get("estagio") || "pre_seed") as EstagioValuation;
   const data_referencia = String(formData.get("data_referencia") || "").trim();
-  if (!titulo) return;
+
+  // O nome é definido depois, ao salvar um método ("Salvar e nomear por método"). Na criação a rodada
+  // recebe só um nome provisório pelo estágio e mês de referência, para aparecer na lista.
+  const ref = data_referencia || new Date().toISOString().slice(0, 10);
+  const d = new Date(`${ref}T00:00:00`);
+  const meses = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const titulo = `${ROTULO_ESTAGIO[estagio] ?? estagio} — ${meses[d.getMonth()]}/${d.getFullYear()}`;
 
   const {
     data: { user },

@@ -57,10 +57,6 @@ export default async function ValuationPage() {
 
       {/* Nova rodada */}
       <form action={criarRodada} className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface p-4">
-        <label className="flex min-w-[220px] flex-1 flex-col gap-1">
-          <span className="text-[11px] font-medium text-text-muted">Título</span>
-          <input name="titulo" required placeholder="Ex: Valuation Pre-Seed — dez/2026" className="input" />
-        </label>
         <label className="flex flex-col gap-1">
           <span className="text-[11px] font-medium text-text-muted">Estágio</span>
           <select name="estagio" defaultValue="pre_seed" className="input w-[200px]">
@@ -78,6 +74,7 @@ export default async function ValuationPage() {
         <button type="submit" className="rounded-lg bg-wine-deep px-4 py-2.5 text-[13px] font-medium text-white">
           + Nova rodada
         </button>
+        <span className="text-[11px] text-text-faint">O nome você dá ao salvar um método.</span>
       </form>
 
       {/* Lista */}
