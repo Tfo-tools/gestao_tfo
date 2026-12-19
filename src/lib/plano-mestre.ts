@@ -1290,6 +1290,40 @@ export function simularPlano(
       }
     }
 
+    // Clientes em número inteiro, mantendo o total: não existe "30,9 clientes". A carteira contratada e
+    // os clientes pagando mensalidade do mês viram inteiro (arredondamento ao mais próximo), preservando
+    // o mix entre portes, e cada receita ligada a clientes é recalculada a partir do total arredondado —
+    // cliente redondo × preço médio do mix. O inteiro é a base do crescimento do mês seguinte ("arredondar
+    // antes"). As vendas novas já saem inteiras do laço; o quebrado nasce do split por porte e da curva de
+    // renovação, e some aqui.
+    {
+      const inteiro = (x: number) => Math.max(0, Math.round(x));
+      const fator = (de: number, para: number) => (de > 1e-9 ? para / de : 1);
+      const emImplantacao = clientesImplantacao + clientesTeste;
+      const fPagantes = fator(clientesAtivos, inteiro(clientesAtivos));
+      const fImplantacao = fator(emImplantacao, inteiro(emImplantacao));
+      const fCarteira = fator(carteira, inteiro(carteira));
+      // Pagantes (mensalidade)
+      clientesAtivos = inteiro(clientesAtivos);
+      receitaMensalidade *= fPagantes;
+      receitaMensalidadeAno1 *= fPagantes;
+      receitaMensalidadeParceiros *= fPagantes;
+      clientesParceiros *= fPagantes;
+      saidas *= fPagantes;
+      // Em implantação (consultoria e implementação)
+      clientesImplantacao *= fImplantacao;
+      clientesTeste *= fImplantacao;
+      receitaConsultoria *= fImplantacao;
+      receitaImplantacao *= fImplantacao;
+      receitaRoyalties *= fImplantacao;
+      consultoriasAndamento *= fImplantacao;
+      consultoriasParceiros *= fImplantacao;
+      horas *= fImplantacao;
+      // Carteira contratada (MRR contratado)
+      carteira = inteiro(carteira);
+      mrrContratado *= fCarteira;
+    }
+
     // Consultores: taxa de franquia na entrada (em parcelas) e repasse de 1/3 do projeto acompanhado.
     let receitaFranquias = 0;
     let repasseParceiros = 0;
