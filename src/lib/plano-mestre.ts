@@ -1290,6 +1290,38 @@ export function simularPlano(
       }
     }
 
+    // Clientes em número inteiro, mantendo o total: não existe "30,9 clientes". A carteira contratada e
+    // os clientes pagando mensalidade do mês viram inteiro (arredondamento ao mais próximo), preservando
+    // o mix entre portes, e cada receita ligada a clientes é recalculada a partir do total arredondado —
+    // cliente redondo × preço médio do mix. O inteiro é a base do crescimento do mês seguinte ("arredondar
+    // antes"). As vendas novas já saem inteiras do laço; o quebrado nasce do split por porte e da curva de
+    // renovação, e some aqui.
+    // Base real (fracionária) do mês: o crescimento do mês seguinte continua sobre ela. Arredondar a
+    // base e crescer sobre o inteiro empilharia o arredondamento mês a mês e inflaria o plano; aqui o
+    // arredondamento vale só para a saída (clientes exibidos e receita do mês), não para a recursão.
+    const carteiraReal = carteira;
+    const clientesAtivosReal = clientesAtivos;
+    const mrrContratadoReal = mrrContratado;
+    {
+      const inteiro = (x: number) => Math.max(0, Math.round(x));
+      const fator = (de: number, para: number) => (de > 1e-9 ? para / de : 1);
+      const fPagantes = fator(clientesAtivos, inteiro(clientesAtivos));
+      const fCarteira = fator(carteira, inteiro(carteira));
+      // Clientes pagando mensalidade: inteiro, e a mensalidade recalculada a partir dele (pagantes
+      // redondos × mensalidade média do mix). Só a mensalidade é "cliente × preço".
+      clientesAtivos = inteiro(clientesAtivos);
+      receitaMensalidade *= fPagantes;
+      receitaMensalidadeAno1 *= fPagantes;
+      receitaMensalidadeParceiros *= fPagantes;
+      clientesParceiros *= fPagantes;
+      // Carteira contratada: inteiro, e o MRR contratado (carteira × mensalidade) acompanha.
+      carteira = inteiro(carteira);
+      mrrContratado *= fCarteira;
+      // Consultoria e implementação NÃO são escaladas: são hora × valor e parcelas por coorte, não
+      // cliente × preço, e a base de implantação inclui testes isentos — escalar distorceria. Seguem
+      // a conta real.
+    }
+
     // Consultores: taxa de franquia na entrada (em parcelas) e repasse de 1/3 do projeto acompanhado.
     let receitaFranquias = 0;
     let repasseParceiros = 0;
@@ -1521,9 +1553,9 @@ export function simularPlano(
       faseMaturidade: faseMat?.nome ?? null,
       churnRenovacao: 1 - renovacaoMes[i],
     });
-    carteiraAnterior = carteira;
-    mrrContratadoAnterior = mrrContratado;
-    clientesAtivosAnterior = clientesAtivos;
+    carteiraAnterior = carteiraReal;
+    mrrContratadoAnterior = mrrContratadoReal;
+    clientesAtivosAnterior = clientesAtivosReal;
   }
 
   let valeCaixa = Math.min(p.caixa_inicial, ...meses.map((m) => m.caixaSemProgramas));
