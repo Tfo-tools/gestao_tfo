@@ -60,8 +60,7 @@ export const LOGICA_PADRAO: LogicaPlanejamento = {
   },
 };
 
-/** Custo de mídia por venda: hipótese. É o que o plano da WOW de 12/2026 já trazia embutido
- * (R$ 707.853 de marketing para 76 vendas a mais). Trocar pelo custo real quando houver. */
+/** Custo de mídia por venda: hipótese de planejamento. Trocar pelo custo real quando houver. */
 export const CUSTO_POR_VENDA_HIPOTESE = 9300;
 
 export const INVESTIMENTO_PADRAO: Omit<InvestimentoPlano, "programa_id"> = {

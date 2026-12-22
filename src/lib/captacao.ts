@@ -29,7 +29,7 @@ export type RegrasPrograma = {
   /** Crescimento ao mês por fase de maturidade com o programa, na ordem das fases; null = não muda. */
   crescimento_fases: (number | null)[] | null;
   /** De onde vem o crescimento: "investimento" = a venda a mais nasce do dinheiro gasto em mídia;
-   * "digitado" = usa o % por fase acima e as linhas de evolução (como o plano enviado à WOW). */
+   * "digitado" = usa o % por fase acima e as linhas de evolução. */
   modo_crescimento: "investimento" | "digitado";
   /** Como o investimento é dividido e quanto ele vende; null = padrão do instrumento. */
   investimento: Omit<InvestimentoPlano, "programa_id" | "subvencao"> | null;
