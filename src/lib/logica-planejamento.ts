@@ -1,10 +1,11 @@
 /** Lógica de planejamento (versão 2, aprovada pela Vanessa em 22/12/2026).
  *
  * Cada linha do DRE cresce de um jeito:
- *  - alavanca: mídia e vendas puxam clientes (no plano com investimento, a venda extra nasce do gasto);
+ *  - alavanca: mídia e vendas puxam clientes. O investimento leva a empresa para uma curva de crescimento
+ *    mais alta; a curva diz quantas vendas faltam e quanto de mídia elas custam; o dinheiro limita a curva;
  *  - proporcional: a entrega acompanha as vendas (terceirizada; vira CLT quando fica mais barato);
  *  - degraus: administrativo e agência sobem quando a empresa passa da faixa que a estrutura comporta;
- *  - percentual por faixa: P&D acompanha a receita do ano anterior, com um piso;
+ *  - percentual por faixa: P&D acompanha a receita do próprio mês, com um piso;
  *  - calculado no fim: a folha contratada entra no Fator R e o pró-labore completa só o que faltar.
  *
  * A versão 1 (lógica anterior) continua disponível por plano em `premissas.logica.versao`. */
@@ -29,19 +30,21 @@ export type LogicaPlanejamento = {
   pd: { faixas: FaixaPct[]; piso_mes: number };
 };
 
-/** Como o investimento de um programa vira gasto e venda. Valor e mês da 1ª parcela vêm das parcelas
- * do programa no próprio plano: mudou a parcela, o plano recalcula. */
+/** Como o investimento vira gasto e venda, na ordem da decisão:
+ * 1. quanto vai para marketing e vendas; 2. até onde isso leva na curva de crescimento; 3. o que sobra
+ * para P&D e reserva. A verba paga a mídia primeiro; quando acaba, o faturamento assume no mesmo nível.
+ * Valor e meses das parcelas vêm dos programas do plano: mudou a parcela, o plano recalcula. */
 export type InvestimentoPlano = {
-  programa_id: string;
-  comercial_pct: number; // parte que vira mídia
-  produto_pct: number; // parte que reforça o P&D; o resto é reserva de caixa
-  meses: number; // em quantos meses o dinheiro é gasto
-  atraso_meses: number; // a mídia começa N meses depois da 1ª parcela
-  custo_por_venda: number; // R$ de mídia para cada venda nova
+  comercial_pct: number; // 1º: parte que vira mídia, a partir da 1ª parcela
+  custo_por_venda: number; // 2º: R$ de mídia para cada venda nova
   ciclo_meses: number; // meses entre o gasto e a venda
-  reinvestimento_pct: number; // % da receita adicional que volta para mídia
-  /** Subvenção: o dinheiro entra no EBITDA junto da despesa que ele paga. */
-  subvencao: boolean;
+  midia_receita_pct: number; // até quanto do faturamento pode ir para mídia quando a verba não cobre a curva
+  curva: number[]; // crescimento ao mês da carteira por fase, com investimento
+  produto_pct: number; // 3º: parte que ajuda a pagar o P&D; o resto é reserva de caixa
+  meses: number; // ritmo: a verba é gasta em, no mínimo, este número de meses
+  atraso_meses: number; // 0 = a mídia começa no mês da 1ª parcela
+  /** O crescimento digitado no plano era estimativa antiga do programa e não vale mais. */
+  ignora_crescimento_digitado?: boolean;
 };
 
 export const LOGICA_PADRAO: LogicaPlanejamento = {
@@ -63,16 +66,22 @@ export const LOGICA_PADRAO: LogicaPlanejamento = {
 /** Custo de mídia por venda: hipótese de planejamento. Trocar pelo custo real quando houver. */
 export const CUSTO_POR_VENDA_HIPOTESE = 9300;
 
-export const INVESTIMENTO_PADRAO: Omit<InvestimentoPlano, "programa_id"> = {
+export const INVESTIMENTO_PADRAO: InvestimentoPlano = {
   comercial_pct: 0.75,
+  curva: [0.2, 0.16, 0.11, 0.06], // médio para alto da matriz brasileira; a 1ª fase no alto
+
   produto_pct: 0.15,
-  meses: 12,
-  atraso_meses: 2,
+  meses: 10,
+  atraso_meses: 0,
   custo_por_venda: CUSTO_POR_VENDA_HIPOTESE,
   ciclo_meses: 2,
-  reinvestimento_pct: 0.05,
-  subvencao: false,
+  midia_receita_pct: 0.19,
 };
+
+/** A mesma regra para todo programa de investimento (mútuo, participação ou outro). */
+export function investimentoPadrao(): InvestimentoPlano {
+  return structuredClone(INVESTIMENTO_PADRAO);
+}
 
 export function normalizarLogica(l: Partial<LogicaPlanejamento> | null | undefined): LogicaPlanejamento {
   const b = structuredClone(LOGICA_PADRAO);
@@ -118,11 +127,12 @@ export function continuarDegraus(r: Regra): Regra {
   };
 }
 
-/** P&D do mês depois do lançamento: % da receita líquida do ano anterior (faixa pelo tamanho), com piso. */
-export function pdDoMes(receitaLiquidaAnoAnterior: number, l: LogicaPlanejamento, reajuste: number): number {
+/** P&D do mês depois do lançamento: % da receita líquida do próprio mês, pela faixa de tamanho dos
+ * últimos 12 meses, com piso. */
+export function pdDoMes(receitaLiquidaMes: number, receitaLiquida12: number, l: LogicaPlanejamento, reajuste: number): number {
   const faixas = [...l.pd.faixas].sort((a, b) => a.ate - b.ate);
-  const f = faixas.find((x) => receitaLiquidaAnoAnterior <= x.ate) ?? faixas[faixas.length - 1];
-  return Math.max(l.pd.piso_mes * reajuste, ((f?.pct ?? 0) * Math.max(0, receitaLiquidaAnoAnterior)) / 12);
+  const f = faixas.find((x) => receitaLiquida12 <= x.ate) ?? faixas[faixas.length - 1];
+  return Math.max(l.pd.piso_mes * reajuste, (f?.pct ?? 0) * Math.max(0, receitaLiquidaMes));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -185,6 +195,47 @@ export function decidirPessoas(meses: MesPlano[], regras: Regra[], l: LogicaPlan
 // Prova: plano com investimento × plano base
 // ---------------------------------------------------------------------------------------------
 
+/** Matriz de crescimento ao mês por fase (guias brasileiros de startups, aceita pelas sócias em 10/12/2026):
+ * abaixo do 1º número é baixo; até o 2º, médio; acima, alto. */
+export const FAIXAS_CRESCIMENTO: [number, number][] = [
+  [0.05, 0.1],
+  [0.1, 0.2],
+  [0.05, 0.15],
+  [0.03, 0.08],
+];
+
+/** Até onde o dinheiro leva na curva: em cada ano, quanto a carteira cresce ao mês com investimento, sem
+ * ele e quanto a curva pede; e quanto da mídia da curva foi de fato paga. */
+export type AlcanceDaCurva = { ano: string; pedida: number; alcancada: number; semInvestimento: number; coberta: number; programa: number; empresa: number };
+
+export function alcanceDaCurva(invest: MesPlano[], base: MesPlano[]): AlcanceDaCurva[] {
+  const i0 = invest.findIndex((m) => m.midiaDaCurva > 0);
+  if (i0 < 0) return [];
+  const programaDe = (m: MesPlano) => m.porRegra.__midia_investimento ?? 0;
+  const empresaDe = (m: MesPlano) => m.porRegra.__midia_empresa ?? 0;
+  return [...new Set(invest.slice(i0).map((m) => m.mes.slice(0, 4)))].map((ano) => {
+    const idx = invest.map((_, i) => i).filter((i) => i >= i0 && invest[i].mes.startsWith(ano));
+    const soma = (f: (m: MesPlano) => number) => idx.reduce((s, i) => s + f(invest[i]), 0);
+    const ritmo = (ms: MesPlano[]) => {
+      const antes = ms[idx[0] - 1]?.carteira ?? 0;
+      const depois = ms[idx[idx.length - 1]]?.carteira ?? 0;
+      return antes > 0 ? Math.pow(depois / antes, 1 / idx.length) - 1 : 0;
+    };
+    const conta = soma((m) => m.midiaDaCurva);
+    const programa = soma(programaDe);
+    const empresa = soma(empresaDe);
+    return {
+      ano,
+      pedida: soma((m) => m.crescimentoAlvo) / idx.length,
+      alcancada: ritmo(invest),
+      semInvestimento: ritmo(base),
+      coberta: conta > 0 ? (programa + empresa) / conta : 1,
+      programa,
+      empresa,
+    };
+  });
+}
+
 export type ProvaInvestimento = {
   anos: { ano: string; base: number; investimento: number; receitaBase: number; receitaInvestimento: number }[];
   acumulado: number; // EBITDA a mais (ou a menos) no fim do 3º ano
@@ -225,7 +276,7 @@ export function compararComBase(invest: MesPlano[], base: MesPlano[]): ProvaInve
     recuperaNoMes: aPartir((i) => acumulados[i] >= -1),
     vendasAMais: total(invest, (m) => m.vendasNovas) - total(base, (m) => m.vendasNovas),
     receitaAMais: total(invest, (m) => m.receita) - total(base, (m) => m.receita),
-    midia: total(invest, (m) => m.porRegra.__midia_investimento ?? 0),
+    midia: total(invest, (m) => (m.porRegra.__midia_investimento ?? 0) + (m.porRegra.__midia_empresa ?? 0)),
     passa: !!ano3 && ano3.investimento >= ano3.base && (acumulados[fim3] ?? 0) >= 0,
   };
 }

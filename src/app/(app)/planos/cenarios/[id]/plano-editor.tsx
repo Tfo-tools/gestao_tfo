@@ -8,6 +8,7 @@ import {
   CONVERSAO_WOW,
   indicadoresPorAno,
   rotuloMes,
+  normalizarPremissas,
   premissasSemInvestimento,
   simularPlano,
   type Premissas,
@@ -60,7 +61,8 @@ export function PlanoEditor({
   const [visao, setVisao] = useState<Visao>("ano");
   const [apoio, setApoio] = useState(false);
 
-  const pCalculo = useMemo(() => aplicarProduto(p, produto), [p, produto]);
+  // Normaliza de novo a cada mudança: incluir uma parcela de investimento já aciona a regra na tela.
+  const pCalculo = useMemo(() => aplicarProduto(normalizarPremissas(p), produto), [p, produto]);
   const r = useMemo(
     () => simularPlano(pCalculo, regras, tributos, programasAprovados, cambio),
     [pCalculo, regras, tributos, programasAprovados, cambio],
@@ -86,7 +88,7 @@ export function PlanoEditor({
 
   function mudar(fn: (rascunho: Premissas) => void) {
     setP((atual) => {
-      const novo = structuredClone(atual);
+      const novo = normalizarPremissas(structuredClone(atual));
       fn(novo);
       return novo;
     });
@@ -181,9 +183,9 @@ export function PlanoEditor({
 
       <Secao
         titulo="Lógica do plano: como cada linha cresce"
-        ajuda="Mídia e vendas puxam os clientes; a entrega acompanha as vendas; o administrativo sobe em degraus; o P&D segue a receita do ano anterior; e o pró-labore completa só a folha que faltar para o Fator R."
+        ajuda="Mídia e vendas puxam os clientes; a entrega acompanha as vendas; o administrativo sobe em degraus; o P&D segue um % da receita do próprio ano; e o pró-labore completa só a folha que faltar para o Fator R."
       >
-        <PainelLogica p={p} resultado={r} base={rBase} mudar={mudar} />
+        <PainelLogica p={pCalculo} resultado={r} base={rBase} simular={(x) => simularPlano(x, regras, tributos, programasAprovados, cambio)} mudar={mudar} />
       </Secao>
 
       <Secao titulo="Premissas gerais: contratos, preços, impostos e caixa">

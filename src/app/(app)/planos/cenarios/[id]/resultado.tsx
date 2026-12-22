@@ -9,6 +9,8 @@ type Linha = {
   rotulo: string;
   valor: (c: Coluna) => string;
   tipo?: "total" | "subtotal" | "recuo" | "programa" | "apoio";
+  /** Linha de programa cujo dinheiro sai da TFO (contrapartida), não do programa. */
+  pagoPelaTfo?: boolean;
   separador?: boolean;
   filhos?: Linha[];
 };
@@ -65,7 +67,7 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
   for (const nome of programasCusto) {
     linhas.push(
       { rotulo: `(−) ${nome}: despesas pagas pelo programa`, valor: neg((m) => m.custosProgramasPor[nome] ?? 0), tipo: "programa" },
-      { rotulo: `(−) ${nome}: contrapartida da TFO`, valor: neg((m) => m.contrapartidaPor[nome] ?? 0), tipo: "programa" },
+      { rotulo: `(−) ${nome}: contrapartida da TFO`, valor: neg((m) => m.contrapartidaPor[nome] ?? 0), tipo: "programa", pagoPelaTfo: true },
     );
   }
   if (meses.some((m) => m.subvencao))
@@ -164,7 +166,9 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
               <>
                 {l.rotulo}
                 {l.tipo === "programa" && !l.rotulo.includes("sócias") && (
-                  <span className="ml-2 rounded bg-cream px-1.5 py-0.5 text-[10px] font-semibold uppercase text-cream-deep">pago pelo programa</span>
+                  <span className="ml-2 rounded bg-cream px-1.5 py-0.5 text-[10px] font-semibold uppercase text-cream-deep">
+                    {l.pagoPelaTfo ? "pago pela TFO" : "pago pelo programa"}
+                  </span>
                 )}
               </>
             )}

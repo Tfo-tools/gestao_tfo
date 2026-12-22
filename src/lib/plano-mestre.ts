@@ -7,10 +7,10 @@
  * direcionadores — o cálculo é refeito inteiro a cada mudança, nada fica gravado mês a mês.
  */
 import {
-  INVESTIMENTO_PADRAO,
   LOGICA_PADRAO,
   continuarDegraus,
   decidirPessoas,
+  investimentoPadrao,
   normalizarLogica,
   papelDaRegra,
   pdDoMes,
@@ -459,6 +459,8 @@ export type Premissas = {
   logica: LogicaPlanejamento;
   /** Plano com investimento: como o dinheiro do programa vira gasto e venda. null = sem investimento. */
   investimento: InvestimentoPlano | null;
+  /** "automatico": entrou parcela de investimento, a regra age. "desligado": vale o crescimento digitado. */
+  investimento_modo: "automatico" | "desligado";
 };
 
 export type ConsultoriaPremissas = {
@@ -605,7 +607,26 @@ export const PREMISSAS_PADRAO: Premissas = {
   closer: { automatico: false, tempo_pct: 0.5, horas_mes_socias: 320 },
   logica: LOGICA_PADRAO,
   investimento: null,
+  investimento_modo: "automatico",
 };
+
+/** Plano gravado antes da curva (22/12/2026): aproveita só a divisão e o custo por venda. */
+function investimentoGravado(inv: InvestimentoPlano | null | undefined): Partial<InvestimentoPlano> {
+  if (!inv) return {};
+  if (Array.isArray(inv.curva)) return inv;
+  const { comercial_pct, produto_pct, custo_por_venda } = inv;
+  return Object.fromEntries(Object.entries({ comercial_pct, produto_pct, custo_por_venda }).filter(([, v]) => v != null));
+}
+
+/** Todo programa de investimento com parcelas aciona a regra sozinho; só sai se for desligado no plano. */
+function investimentoDoPlano(p: Partial<Premissas>): Pick<Premissas, "investimento" | "investimento_modo"> {
+  const investimento_modo = p.investimento_modo ?? "automatico";
+  const programas = programasDeInvestimento(p as Premissas);
+  if (investimento_modo === "desligado") return { investimento: null, investimento_modo };
+  if (p.logica?.versao === 1 || !programas.length) return { investimento: p.investimento ?? null, investimento_modo };
+  // Plano que nunca passou pela regra: o crescimento digitado nele era a estimativa antiga do programa.
+  return { investimento: { ...investimentoPadrao(), ignora_crescimento_digitado: !p.investimento, ...investimentoGravado(p.investimento) }, investimento_modo };
+}
 
 /** Completa premissas salvas com os padrões (campos novos não quebram planos antigos). */
 export function normalizarPremissas(p: Partial<Premissas> | null | undefined): Premissas {
@@ -633,7 +654,7 @@ export function normalizarPremissas(p: Partial<Premissas> | null | undefined): P
     closer: { ...base.closer, ...(p.closer ?? {}) },
     indices: p.indices ? { ...FOCUS_07_12_2026, ...p.indices } : null,
     logica: normalizarLogica(p.logica),
-    investimento: p.investimento ? { ...INVESTIMENTO_PADRAO, ...p.investimento } : null,
+    ...investimentoDoPlano(p),
   };
 }
 
@@ -740,8 +761,10 @@ export function regraEntraNoPlano(r: Regra, p: Premissas): boolean {
 export const LINHAS_DA_LOGICA = {
   __bdr_clt: { codigo: "2.1.4", nome: "BDR contratado (CLT): salário com encargos e comissão", folha: true },
   __entrega_clt: { codigo: "1.1.3", nome: "Equipe de implantação e CS (CLT)", folha: true },
-  __midia_investimento: { codigo: "2.1.1", nome: "Mídia paga com o investimento", folha: false },
+  __midia_investimento: { codigo: "2.1.1", nome: "Mídia e vendas pagas com o investimento", folha: false },
+  __midia_empresa: { codigo: "2.1.1", nome: "Mídia e vendas pagas com o faturamento", folha: false },
   __produto_investimento: { codigo: "2.2.1", nome: "Reforço de produto com o investimento", folha: false },
+  __produto_subvencao: { codigo: "2.2.1", nome: "Desenvolvimento pago pela subvenção simulada", folha: false },
 } as const;
 
 function ativaNoMes(regra: Regra, mes: string): boolean {
@@ -941,6 +964,7 @@ export type MesPlano = {
   carteira: number; // clientes contratados (implantação + pagando)
   mrrContratado: number; // carteira × mensalidade (o que vira MRR quando a implantação termina)
   crescimentoAlvo: number; // % planejado no mês (0 quando a fase não vende)
+  midiaDaCurva: number; // mídia que a curva de crescimento pede no mês (plano com investimento)
   crescimentoEfetivo: number | null; // % que de fato aconteceu no MRR contratado
   equipeVendas: number;
   fatorR: number | null; // folha ÷ receita dos últimos 12 meses
@@ -1091,19 +1115,54 @@ export function contextoRegras(
   };
 }
 
-/** Valor e mês da 1ª parcela do programa que paga o investimento, lidos das parcelas do plano. */
-function dinheiroDoInvestimento(p: Premissas): { valor: number; inicio: number } | null {
-  const prog = p.investimento ? (p.programas ?? []).find((x) => x.programa_id === p.investimento!.programa_id) : null;
-  const parcelas = (prog?.parcelas ?? []).filter((x) => x.valor > 0);
-  if (!parcelas.length) return null;
-  const valor = parcelas.reduce((s, x) => s + x.valor, 0);
-  return { valor, inicio: Math.min(...parcelas.map((x) => mesIndex(p.inicio, x.mes))) };
+/** Programas do plano que são investimento (mútuo, participação…), com parcelas e ainda não aprovados. */
+function programasDeInvestimento(p: Premissas, aprovados: Set<string> = new Set()): ProgramaCenario[] {
+  return (p.programas ?? []).filter(
+    (x) => x.tipo !== "subvencao" && !(x.programa_id && aprovados.has(x.programa_id)) && x.parcelas?.some((y) => y.valor > 0),
+  );
+}
+
+/** Crescimento ao mês que a curva com investimento pede para um número de clientes pagantes. */
+export function taxaDaCurva(curva: number[], m: Maturidade, clientes: number): number {
+  const fases = (m.ativo ? m : MATURIDADE_PADRAO).fases;
+  let k = 0;
+  fases.forEach((f, i) => {
+    if (clientes >= f.a_partir_clientes && f.a_partir_clientes >= fases[k].a_partir_clientes) k = i;
+  });
+  return curva[k] ?? 0;
+}
+
+/** Verba total por mês: o dinheiro de cada programa é gasto em partes iguais a partir da 1ª parcela, em
+ * `meses` meses (ou no número de parcelas, se for maior). Vale para qualquer programa, sem configurar. */
+function verbaPorMes(programas: ProgramaCenario[], meses: number, p: Premissas, n: number): { verba: number[]; inicio: number } | null {
+  if (!programas.length) return null;
+  const verba: number[] = new Array(n).fill(0);
+  let inicio = Infinity;
+  for (const prog of programas) {
+    const parcelas = prog.parcelas.filter((x) => x.valor > 0);
+    const i0 = Math.min(...parcelas.map((x) => mesIndex(p.inicio, x.mes)));
+    const total = parcelas.reduce((s, x) => s + x.valor, 0);
+    const duracao = Math.max(1, Math.round(meses), parcelas.length);
+    inicio = Math.min(inicio, i0);
+    for (let k = 0; k < duracao; k++) if (i0 + k >= 0 && i0 + k < n) verba[i0 + k] += total / duracao;
+  }
+  return { verba, inicio };
 }
 
 /** O mesmo plano sem o investimento: é a referência das vendas que já aconteceriam e da prova. */
 export function premissasSemInvestimento(p: Premissas): Premissas {
   if (!p.investimento) return p;
-  return { ...p, investimento: null, programas: (p.programas ?? []).filter((x) => x.programa_id !== p.investimento!.programa_id) };
+  const fora = new Set(programasDeInvestimento(p).map((x) => x.id));
+  return {
+    ...p,
+    investimento: null,
+    investimento_modo: "desligado",
+    incluir_evolucao: false,
+    programas: (p.programas ?? []).filter((x) => !fora.has(x.id)),
+    maturidade: p.investimento.ignora_crescimento_digitado
+      ? { ...p.maturidade, fases: p.maturidade.fases.map((f) => ({ ...f, crescimento_mes: null })) }
+      : p.maturidade,
+  };
 }
 
 export function simularPlano(
@@ -1122,7 +1181,8 @@ export function simularPlano(
 
   // Ordem da lógica 2: vendas (as do plano base + as que o investimento traz) → pessoas (terceirizado
   // ou CLT) → folha e Fator R → pró-labore com o que faltar.
-  const semInvestimento = p.investimento && dinheiroDoInvestimento(p) ? premissasSemInvestimento(p) : null;
+  const aprovados = new Set(programasAprovados.map((x) => x.id));
+  const semInvestimento = p.investimento && programasDeInvestimento(p, aprovados).length ? premissasSemInvestimento(p) : null;
   const base = semInvestimento ? simularPlano(semInvestimento, todasRegras, tributos, programasAprovados, cambio).meses : undefined;
   const entradas = agenda({ base });
   if (!p.logica.internalizar) return rodar(entradas, { base });
@@ -1131,6 +1191,19 @@ export function simularPlano(
   const ativas = todasRegras.filter((r) => r.ativo && !p.regras_desligadas.includes(r.id));
   const pessoas = decidirPessoas(previa.meses, ativas, p.logica, (mes) => reajusteGeral(ctx, mes));
   return pessoas.bdrDesde || pessoas.entregaDesde ? rodar(entradas, { base, pessoas }) : previa;
+}
+
+/** Menor % do faturamento em mídia que faz a receita de `ano` chegar à meta; null = não chega nem com 40%. */
+export function percentualParaMeta(receitaDoAno: (pct: number) => number, meta: number): number | null {
+  let baixo = 0;
+  let alto = 0.4;
+  if (receitaDoAno(alto) < meta) return null;
+  for (let k = 0; k < 9; k++) {
+    const meio = (baixo + alto) / 2;
+    if (receitaDoAno(meio) >= meta) alto = meio;
+    else baixo = meio;
+  }
+  return Math.ceil(alto * 1000) / 1000;
 }
 
 /** Inflação acumulada desde o início do plano (1 quando o plano não reajusta custos). */
@@ -1150,8 +1223,7 @@ function simularMeses(
   interno: Interno,
 ): ResultadoPlano {
   const logica2 = p.logica.versao !== 1;
-  const dinheiro = interno.base ? dinheiroDoInvestimento(p) : null;
-  const inv = dinheiro ? p.investimento : null;
+  const inv = interno.base ? p.investimento : null;
   const ctx = contextoRegras(p, cambio);
   // Preço de cada contrato: tabela reajustada em janeiro (o que vale na venda) × reajustes nos
   // aniversários do contrato. No modo "fixo", o % anual vale para todos a partir do início do plano.
@@ -1219,19 +1291,19 @@ function simularMeses(
   }
   let caixaSemProgramas = p.caixa_inicial;
 
-  // Investimento: verba de mídia e de produto por mês; o que sobra é reserva de caixa.
-  const verbaMidia: number[] = new Array(n).fill(0);
-  const verbaProduto: number[] = new Array(n).fill(0);
-  if (inv && dinheiro) {
-    const duracaoGasto = Math.max(1, Math.round(inv.meses));
-    for (let k = 0; k < duracaoGasto; k++) {
-      const iM = dinheiro.inicio + Math.max(0, Math.round(inv.atraso_meses)) + k;
-      const iP = dinheiro.inicio + k;
-      if (iM >= 0 && iM < n) verbaMidia[iM] += (dinheiro.valor * inv.comercial_pct) / duracaoGasto;
-      if (iP >= 0 && iP < n) verbaProduto[iP] += (dinheiro.valor * inv.produto_pct) / duracaoGasto;
-    }
-  }
+  // Investimento, na ordem da decisão: primeiro mídia (que traz a venda), depois produto; o que sobra é
+  // reserva de caixa. Subvenção simulada paga só desenvolvimento e não traz venda.
+  const dinheiro = inv ? verbaPorMes(programasDeInvestimento(p, aprovadosIds), inv.meses, p, n) : null;
+  const atraso = Math.max(0, Math.round(inv?.atraso_meses ?? 0));
+  const verbaProduto = Array.from({ length: n }, (_, i) => (dinheiro?.verba[i] ?? 0) * (inv?.produto_pct ?? 0));
+  const verbaSubvencao = (logica2
+    ? verbaPorMes((p.programas ?? []).filter((x) => x.tipo === "subvencao" && !(x.programa_id && aprovadosIds.has(x.programa_id)) && x.parcelas?.some((y) => y.valor > 0)), 12, p, n)?.verba
+    : null) ?? new Array<number>(n).fill(0);
   const gastoMidia: number[] = [];
+  const midiaDoPrograma: number[] = [];
+  const contaDaCurva: number[] = [];
+  const vendasPagas: number[] = [];
+  let verbaDisponivel = 0;
   let sobraVendaExtra = 0;
 
   const meses: MesPlano[] = [];
@@ -1306,17 +1378,40 @@ function simularMeses(
         }
       }
     }
-    // Plano com investimento: o que o plano base já venderia fica igual; a venda a mais nasce do gasto
-    // em mídia de `ciclo_meses` atrás, dividido pelo custo de cada venda.
+    // Plano com investimento: o que o plano base já venderia fica igual e a empresa passa para a curva de
+    // crescimento mais alta. A curva diz quantas vendas faltam; a mídia delas é paga `ciclo` meses antes,
+    // primeiro pela verba do programa e depois pelo faturamento, até o limite. O dinheiro limita a curva.
     if (inv && dinheiro && interno.base) {
-      const anterior = i > 0 ? Math.max(0, meses[i - 1].receita - interno.base[i - 1].receita) : 0;
-      gastoMidia[i] = verbaMidia[i] + (i > dinheiro.inicio ? inv.reinvestimento_pct * anterior : 0);
-      const pago = gastoMidia[i - Math.max(1, Math.round(inv.ciclo_meses))] ?? 0;
-      sobraVendaExtra += inv.custo_por_venda > 0 ? pago / inv.custo_por_venda : 0;
-      const extras = Math.floor(sobraVendaExtra + 1e-9);
-      sobraVendaExtra -= extras;
-      vendasConsultoriaMes = interno.base[i].vendasConsultoria;
-      vendasDiretasMes = interno.base[i].vendasDiretas + extras;
+      const base = interno.base;
+      const ciclo = Math.max(1, Math.round(inv.ciclo_meses));
+      const novas = Math.floor((vendasPagas[i] ?? 0) + sobraVendaExtra + 1e-9);
+      sobraVendaExtra += (vendasPagas[i] ?? 0) - novas;
+      vendasConsultoriaMes = base[i].vendasConsultoria;
+      vendasDiretasMes = base[i].vendasDiretas + novas;
+      verbaDisponivel += (dinheiro.verba[i - atraso] ?? 0) * inv.comercial_pct;
+      gastoMidia[i] = 0;
+      if (i >= dinheiro.inicio + atraso) {
+        const taxaAlvo = taxaDaCurva(inv.curva, p.maturidade, clientesAtivosAnterior);
+        // Carteira prevista para o mês da venda: a de hoje, o que o plano base vende e o que já foi pago.
+        let prevista = carteiraAnterior + sobraVendaExtra;
+        for (let j = i; j < i + ciclo; j++) prevista += (base[j]?.vendasNovas ?? 0) + (j === i ? novas : (vendasPagas[j] ?? 0));
+        const faltam = Math.max(0, prevista * taxaAlvo - (base[i + ciclo]?.vendasNovas ?? 0));
+        const conta = faltam * inv.custo_por_venda;
+        const ultimos = meses.slice(Math.max(0, i - 3), i);
+        const faturamento = ultimos.length ? ultimos.reduce((x, m) => x + m.receita, 0) / ultimos.length : 0;
+        // Ritmo: a verba é gasta por igual, sem pico; o que não foi usado alonga a largada. Quando ela acaba,
+        // a empresa banca o mesmo nível e daí cresce com o faturamento.
+        const ritmo = Math.max(...dinheiro.verba.slice(0, i - atraso + 1)) * inv.comercial_pct;
+        const daReceita = Math.max(inv.midia_receita_pct * faturamento, gastoMidia[i - 1] ?? 0);
+        const gasto = Math.min(conta, Math.max(daReceita, Math.min(ritmo, verbaDisponivel)));
+        const doPrograma = Math.min(gasto, verbaDisponivel);
+        verbaDisponivel -= doPrograma;
+        gastoMidia[i] = gasto;
+        midiaDoPrograma[i] = doPrograma;
+        contaDaCurva[i] = conta;
+        taxa = taxaAlvo;
+        if (inv.custo_por_venda > 0) vendasPagas[i + ciclo] = (vendasPagas[i + ciclo] ?? 0) + gastoMidia[i] / inv.custo_por_venda;
+      }
     }
     for (const [porte, q] of Object.entries(p.crescimento.modo === "fases" ? vendasPorPorte : distribuir(vendasConsultoriaMes))) {
       if (q > 0) coortes.push({ porte, quantidade: q, inicio: i, teste: false });
@@ -1508,7 +1603,7 @@ function simularMeses(
       let v = r.parametros?.gatilho === "closer" && !closerAtivo ? 0 : custoDaRegra(r, mes, d, undefined, ctx);
       if (papel === "midia_excedente") v = 0; // tráfego pago só existe com investimento
       else if (papel === "pd_percentual" && ativaNoMes(r, mes))
-        v = pdDoMes(doAnoAnterior.reduce((s, m) => s + m.receita - m.impostos, 0), p.logica, reajusteGeral(ctx, mes));
+        v = pdDoMes(d.receita_liquida, d.receita_12m * (1 - aliquotaReferencia), p.logica, reajusteGeral(ctx, mes));
       else if (papel === "bdr") {
         if (interno.pessoas?.bdr[i] != null) v = 0;
         else if (p.logica.bdr_vendas === "socias") v = custoDaRegra(r, mes, { ...d, clientes_novos: d.vendas_consultoria }, undefined, ctx);
@@ -1526,8 +1621,12 @@ function simularMeses(
     };
     lancar("__bdr_clt", interno.pessoas?.bdr[i] ?? 0);
     lancar("__entrega_clt", interno.pessoas?.entrega[i] ?? 0);
-    lancar("__midia_investimento", gastoMidia[i] ?? 0);
-    lancar("__produto_investimento", inv ? verbaProduto[i] : 0);
+    lancar("__midia_investimento", midiaDoPrograma[i] ?? 0);
+    lancar("__midia_empresa", Math.max(0, (gastoMidia[i] ?? 0) - (midiaDoPrograma[i] ?? 0)));
+    // A parte de produto do investimento paga primeiro o P&D que o plano já tem; só vira gasto novo no
+    // mês em que esse P&D é menor que ela.
+    lancar("__produto_investimento", Math.max(0, verbaProduto[i] - custos.pd));
+    lancar("__produto_subvencao", verbaSubvencao[i]);
     const ult = historico.slice(-11);
     const receita12 = ult.reduce((s, h) => s + h.receita, 0);
     const folhaOutras12 = ult.reduce((s, h) => s + h.folhaOutras + h.folhaFatorR, 0) + folhaOutras;
@@ -1620,7 +1719,7 @@ function simularMeses(
     // Subvenção entra no EBITDA junto da despesa que ela paga (CFC 1.143/08). No caixa ela já está nos
     // aportes, por isso sai da conta do caixa para não somar duas vezes.
     const subvencao = logica2
-      ? Object.values(custosProgramasPor).reduce((s, x) => s + x, 0) + (inv?.subvencao ? verbaProduto[i] + verbaMidia[i] : 0)
+      ? Object.values(custosProgramasPor).reduce((s, x) => s + x, 0) + verbaSubvencao[i]
       : 0;
     const resultado = receita - impostos - custoTotal - custosProgramas + subvencao;
     const aportes = aportesPorMes[i];
@@ -1669,6 +1768,7 @@ function simularMeses(
       carteira,
       mrrContratado,
       crescimentoAlvo: taxa,
+      midiaDaCurva: contaDaCurva[i] ?? 0,
       crescimentoEfetivo: mrrContratadoAnterior > 0 ? mrrContratado / mrrContratadoAnterior - 1 : null,
       equipeVendas: d.equipe_vendas,
       fatorR,

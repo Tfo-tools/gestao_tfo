@@ -6,7 +6,7 @@ import {
   type ProgramaCenario,
   type TipoPrograma,
 } from "@/lib/plano-mestre";
-import { INVESTIMENTO_PADRAO, type InvestimentoPlano } from "@/lib/logica-planejamento";
+import { investimentoPadrao, type InvestimentoPlano } from "@/lib/logica-planejamento";
 
 /** Regras de um programa de captação (edital, aceleradora, investidor), cadastradas em Captações.
  * Servem para gerar o plano do programa a partir do plano base: o programa muda a velocidade de
@@ -28,11 +28,11 @@ export type RegrasPrograma = {
   incluir_evolucao: boolean;
   /** Crescimento ao mês por fase de maturidade com o programa, na ordem das fases; null = não muda. */
   crescimento_fases: (number | null)[] | null;
-  /** De onde vem o crescimento: "investimento" = a venda a mais nasce do dinheiro gasto em mídia;
+  /** De onde vem o crescimento: "investimento" = a curva mais alta, até onde o dinheiro paga;
    * "digitado" = usa o % por fase acima e as linhas de evolução. */
   modo_crescimento: "investimento" | "digitado";
   /** Como o investimento é dividido e quanto ele vende; null = padrão do instrumento. */
-  investimento: Omit<InvestimentoPlano, "programa_id" | "subvencao"> | null;
+  investimento: InvestimentoPlano | null;
   link: string;
   etapas: string; // etapas, datas e o que cada uma exige
   usos_permitidos: string; // em que o dinheiro pode ser usado
@@ -59,16 +59,6 @@ export const REGRAS_VAZIAS: RegrasPrograma = {
   posicionamento: "",
 };
 
-/** Divisão padrão por instrumento. Fomento não reembolsável paga desenvolvimento, não mídia; numa
- * rodada de participação o dinheiro entra de uma vez e é gasto em 18 meses. Hipóteses da TFO. */
-export function investimentoPadrao(instrumento: TipoPrograma): Omit<InvestimentoPlano, "programa_id" | "subvencao"> {
-  const { comercial_pct, produto_pct, meses, atraso_meses, custo_por_venda, ciclo_meses, reinvestimento_pct } = INVESTIMENTO_PADRAO;
-  const base = { comercial_pct, produto_pct, meses, atraso_meses, custo_por_venda, ciclo_meses, reinvestimento_pct };
-  if (instrumento === "subvencao") return { ...base, comercial_pct: 0, produto_pct: 1 };
-  if (instrumento === "equity") return { ...base, meses: 18 };
-  return base;
-}
-
 export function normalizarRegras(r: Partial<RegrasPrograma> | null | undefined, tipoPrograma?: string): RegrasPrograma {
   const base = structuredClone(REGRAS_VAZIAS);
   if (tipoPrograma === "mutuo") base.instrumento = "mutuo_conversivel";
@@ -80,8 +70,6 @@ export function normalizarRegras(r: Partial<RegrasPrograma> | null | undefined, 
     ...r,
     desembolso: { ...base.desembolso, ...(r.desembolso ?? {}) },
     conversao: r.conversao ? { ...CONVERSAO_WOW, ...r.conversao } : null,
-    // Programa que já tinha o crescimento digitado continua nele até alguém trocar.
-    modo_crescimento: r.modo_crescimento ?? (r.crescimento_fases?.some((x) => x != null) ? "digitado" : "investimento"),
   };
 }
 
@@ -131,17 +119,14 @@ export function premissasDoPrograma(
   if (valor > 0) p.reserva_caixa_inicio = inicio;
   if (regras.horizonte_meses && regras.horizonte_meses > 0) p.horizonte_meses = Math.round(regras.horizonte_meses);
   if (regras.modo_crescimento === "investimento") {
-    // A venda a mais nasce do gasto; as linhas de evolução e o crescimento digitado não entram.
+    // A curva com investimento manda, até onde o dinheiro paga; as linhas de evolução e o crescimento digitado não entram.
     p.incluir_evolucao = false;
-    p.investimento = {
-      ...investimentoPadrao(regras.instrumento),
-      ...(regras.investimento ?? {}),
-      programa_id: programa.id,
-      subvencao: regras.instrumento === "subvencao",
-    };
+    p.investimento_modo = "automatico";
+    p.investimento = regras.instrumento === "subvencao" ? null : { ...investimentoPadrao(), ...(regras.investimento ?? {}) };
     return p;
   }
   p.investimento = null;
+  p.investimento_modo = "desligado";
   if (regras.incluir_evolucao) p.incluir_evolucao = true;
   if (regras.crescimento_fases?.some((x) => x != null)) {
     p.maturidade.ativo = true;

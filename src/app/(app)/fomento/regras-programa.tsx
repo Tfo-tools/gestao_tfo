@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { CONVERSAO_WOW, type TipoPrograma } from "@/lib/plano-mestre";
-import { faltasParaGerar, investimentoPadrao, normalizarRegras, type RegrasPrograma } from "@/lib/captacao";
+import { faltasParaGerar, normalizarRegras, type RegrasPrograma } from "@/lib/captacao";
+import { investimentoPadrao } from "@/lib/logica-planejamento";
 import { CampoNumero, CampoPct, CampoPctOpcional } from "../planos/campos";
 import { gerarPlanoDoPrograma, salvarRegrasPrograma } from "./actions";
 
@@ -75,7 +76,7 @@ export function RegrasProgramaSection({
     return () => clearTimeout(t);
   }, [r, sujo, programa.id]);
   const faltas = faltasParaGerar(r);
-  const verba = { ...investimentoPadrao(r.instrumento), ...(r.investimento ?? {}) };
+  const verba = { ...investimentoPadrao(), ...(r.investimento ?? {}) };
   const cresc = fases.map((_, i) => r.crescimento_fases?.[i] ?? null);
 
   return (
@@ -165,7 +166,7 @@ export function RegrasProgramaSection({
                 value={r.modo_crescimento}
                 onChange={(e) => mudar((d) => void (d.modo_crescimento = e.target.value === "digitado" ? "digitado" : "investimento"))}
               >
-                <option value="investimento">do que o investimento gasta em mídia</option>
+                <option value="investimento">da curva com investimento (regra)</option>
                 <option value="digitado">do % digitado por fase</option>
               </select>
             </label>
@@ -220,12 +221,12 @@ export function RegrasProgramaSection({
             </label>
           )}
 
-          {r.modo_crescimento === "investimento" && (
+          {r.modo_crescimento === "investimento" && r.instrumento !== "subvencao" && (
             <p className="rounded-lg bg-surface p-3 text-[11.5px] text-text-muted">
-              Divisão padrão: {Math.round(verba.comercial_pct * 100)}% mídia, {Math.round(verba.produto_pct * 100)}% produto e{" "}
-              {Math.round((1 - verba.comercial_pct - verba.produto_pct) * 100)}% reserva, em {verba.meses} meses. A venda nova custa{" "}
-              {verba.custo_por_venda.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 })} de mídia (hipótese). Você
-              ajusta e vê a comparação com o plano base dentro do plano gerado.
+              Divisão padrão: {Math.round(verba.comercial_pct * 100)}% marketing e vendas, {Math.round(verba.produto_pct * 100)}% P&amp;D e{" "}
+              {Math.round((1 - verba.comercial_pct - verba.produto_pct) * 100)}% reserva, em pelo menos {verba.meses} meses. O investimento leva a empresa para a curva de crescimento mais alta. A venda nova custa{" "}
+              {verba.custo_por_venda.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 })} de mídia (hipótese). Quando a verba acaba,
+              {" "}o faturamento assume a mídia, até {Math.round(verba.midia_receita_pct * 100)}% dele. Você ajusta e vê a comparação com o plano base dentro do plano gerado.
             </p>
           )}
           {r.modo_crescimento === "digitado" && (
