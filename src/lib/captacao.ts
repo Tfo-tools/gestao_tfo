@@ -6,6 +6,7 @@ import {
   type ProgramaCenario,
   type TipoPrograma,
 } from "@/lib/plano-mestre";
+import { INVESTIMENTO_PADRAO, type InvestimentoPlano } from "@/lib/logica-planejamento";
 
 /** Regras de um programa de captação (edital, aceleradora, investidor), cadastradas em Captações.
  * Servem para gerar o plano do programa a partir do plano base: o programa muda a velocidade de
@@ -27,6 +28,11 @@ export type RegrasPrograma = {
   incluir_evolucao: boolean;
   /** Crescimento ao mês por fase de maturidade com o programa, na ordem das fases; null = não muda. */
   crescimento_fases: (number | null)[] | null;
+  /** De onde vem o crescimento: "investimento" = a venda a mais nasce do dinheiro gasto em mídia;
+   * "digitado" = usa o % por fase acima e as linhas de evolução (como o plano enviado à WOW). */
+  modo_crescimento: "investimento" | "digitado";
+  /** Como o investimento é dividido e quanto ele vende; null = padrão do instrumento. */
+  investimento: Omit<InvestimentoPlano, "programa_id" | "subvencao"> | null;
   link: string;
   etapas: string; // etapas, datas e o que cada uma exige
   usos_permitidos: string; // em que o dinheiro pode ser usado
@@ -45,11 +51,23 @@ export const REGRAS_VAZIAS: RegrasPrograma = {
   horizonte_meses: null,
   incluir_evolucao: false,
   crescimento_fases: null,
+  modo_crescimento: "investimento",
+  investimento: null,
   link: "",
   etapas: "",
   usos_permitidos: "",
   posicionamento: "",
 };
+
+/** Divisão padrão por instrumento. Fomento não reembolsável paga desenvolvimento, não mídia; numa
+ * rodada de participação o dinheiro entra de uma vez e é gasto em 18 meses. Hipóteses da TFO. */
+export function investimentoPadrao(instrumento: TipoPrograma): Omit<InvestimentoPlano, "programa_id" | "subvencao"> {
+  const { comercial_pct, produto_pct, meses, atraso_meses, custo_por_venda, ciclo_meses, reinvestimento_pct } = INVESTIMENTO_PADRAO;
+  const base = { comercial_pct, produto_pct, meses, atraso_meses, custo_por_venda, ciclo_meses, reinvestimento_pct };
+  if (instrumento === "subvencao") return { ...base, comercial_pct: 0, produto_pct: 1 };
+  if (instrumento === "equity") return { ...base, meses: 18 };
+  return base;
+}
 
 export function normalizarRegras(r: Partial<RegrasPrograma> | null | undefined, tipoPrograma?: string): RegrasPrograma {
   const base = structuredClone(REGRAS_VAZIAS);
@@ -62,6 +80,8 @@ export function normalizarRegras(r: Partial<RegrasPrograma> | null | undefined, 
     ...r,
     desembolso: { ...base.desembolso, ...(r.desembolso ?? {}) },
     conversao: r.conversao ? { ...CONVERSAO_WOW, ...r.conversao } : null,
+    // Programa que já tinha o crescimento digitado continua nele até alguém trocar.
+    modo_crescimento: r.modo_crescimento ?? (r.crescimento_fases?.some((x) => x != null) ? "digitado" : "investimento"),
   };
 }
 
@@ -81,7 +101,8 @@ export function faltasParaGerar(r: RegrasPrograma): string[] {
 }
 
 /** Premissas do plano do programa: cópia do plano base com o programa incluído (parcelas no caixa e,
- * no mútuo, a conversão), o horizonte pedido, as linhas de evolução e o crescimento com o programa. */
+ * no mútuo, a conversão), o horizonte pedido e o crescimento: o que o investimento compra em vendas ou,
+ * no modo digitado, o % por fase com as linhas de evolução. */
 export function premissasDoPrograma(
   base: Partial<Premissas>,
   programa: { id: string; nome: string },
@@ -109,6 +130,18 @@ export function premissasDoPrograma(
   // Reserva de caixa só a partir da 1ª parcela do programa (decisão das sócias, 12/12/2026).
   if (valor > 0) p.reserva_caixa_inicio = inicio;
   if (regras.horizonte_meses && regras.horizonte_meses > 0) p.horizonte_meses = Math.round(regras.horizonte_meses);
+  if (regras.modo_crescimento === "investimento") {
+    // A venda a mais nasce do gasto; as linhas de evolução e o crescimento digitado não entram.
+    p.incluir_evolucao = false;
+    p.investimento = {
+      ...investimentoPadrao(regras.instrumento),
+      ...(regras.investimento ?? {}),
+      programa_id: programa.id,
+      subvencao: regras.instrumento === "subvencao",
+    };
+    return p;
+  }
+  p.investimento = null;
   if (regras.incluir_evolucao) p.incluir_evolucao = true;
   if (regras.crescimento_fases?.some((x) => x != null)) {
     p.maturidade.ativo = true;

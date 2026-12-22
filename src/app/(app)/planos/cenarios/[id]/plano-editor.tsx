@@ -8,6 +8,7 @@ import {
   CONVERSAO_WOW,
   indicadoresPorAno,
   rotuloMes,
+  premissasSemInvestimento,
   simularPlano,
   type Premissas,
   type ProdutoConfig,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/plano-mestre";
 import { PainelProgramas, PainelIndicadores, type ProgramaCaptacao } from "./paineis";
 import { DecisaoFatorR, TabelaEbitda } from "./resultado";
+import { PainelLogica } from "./painel-logica";
 import type { ParametrosTributarios } from "@/lib/impostos";
 import { salvarPremissas } from "../../actions";
 import type { CambioPlano } from "@/lib/plano-mestre-dados";
@@ -73,6 +75,11 @@ export function PlanoEditor({
         ? r
         : simularPlano({ ...pCalculo, fator_r_decisao: "complementar" }, regras, tributos, programasAprovados, cambio),
     [r, pCalculo, regras, tributos, programasAprovados, cambio],
+  );
+  // Plano com investimento: o mesmo plano sem ele é a régua da prova.
+  const rBase = useMemo(
+    () => (pCalculo.investimento ? simularPlano(premissasSemInvestimento(pCalculo), regras, tributos, programasAprovados, cambio) : null),
+    [pCalculo, regras, tributos, programasAprovados, cambio],
   );
   const ind = useMemo(() => calcularIndicadores(r, pCalculo), [r, pCalculo]);
   const porAno = useMemo(() => indicadoresPorAno(r), [r]);
@@ -171,6 +178,13 @@ export function PlanoEditor({
           nota="pelo mix da última fase"
         />
       </div>
+
+      <Secao
+        titulo="Lógica do plano: como cada linha cresce"
+        ajuda="Mídia e vendas puxam os clientes; a entrega acompanha as vendas; o administrativo sobe em degraus; o P&D segue a receita do ano anterior; e o pró-labore completa só a folha que faltar para o Fator R."
+      >
+        <PainelLogica p={p} resultado={r} base={rBase} mudar={mudar} />
+      </Secao>
 
       <Secao titulo="Premissas gerais: contratos, preços, impostos e caixa">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px]">

@@ -68,6 +68,8 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
       { rotulo: `(−) ${nome}: contrapartida da TFO`, valor: neg((m) => m.contrapartidaPor[nome] ?? 0), tipo: "programa" },
     );
   }
+  if (meses.some((m) => m.subvencao))
+    linhas.push({ rotulo: "(+) Subvenção que paga essas despesas", valor: s((m) => m.subvencao), tipo: "programa" });
   linhas.push(
     { rotulo: "EBITDA", valor: s(ebitda), tipo: "total", separador: true },
     { rotulo: "Margem EBITDA (sobre a receita líquida)", valor: margem(ebitda), tipo: "recuo" },
@@ -77,8 +79,11 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
       separador: true,
       filhos: programasAporte.map((nome) => ({ rotulo: nome, valor: s((m) => m.aportesPor[nome] ?? 0) })),
     },
-    { rotulo: "Resultado com aportes", valor: s((m) => m.resultado + m.aportes), tipo: "total" },
   );
+  // A subvenção já está no EBITDA e também nos aportes: sai uma vez para o caixa não somar em dobro.
+  if (meses.some((m) => m.subvencao))
+    linhas.push({ rotulo: "(−) Subvenção já contada no EBITDA", valor: neg((m) => m.subvencao), tipo: "recuo" });
+  linhas.push({ rotulo: "Resultado com aportes", valor: s((m) => m.resultado - m.subvencao + m.aportes), tipo: "total" });
   if (meses.some((m) => m.aporteSocias > 0 || m.reservaCaixa > 0)) {
     linhas.push(
       { rotulo: "(+) Aporte das sócias (capital)", valor: s((m) => m.aporteSocias), tipo: "programa", separador: true },

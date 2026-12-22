@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { CONVERSAO_WOW, type TipoPrograma } from "@/lib/plano-mestre";
-import { faltasParaGerar, normalizarRegras, type RegrasPrograma } from "@/lib/captacao";
+import { faltasParaGerar, investimentoPadrao, normalizarRegras, type RegrasPrograma } from "@/lib/captacao";
 import { CampoNumero, CampoPct, CampoPctOpcional } from "../planos/campos";
 import { gerarPlanoDoPrograma, salvarRegrasPrograma } from "./actions";
 
@@ -75,6 +75,7 @@ export function RegrasProgramaSection({
     return () => clearTimeout(t);
   }, [r, sujo, programa.id]);
   const faltas = faltasParaGerar(r);
+  const verba = { ...investimentoPadrao(r.instrumento), ...(r.investimento ?? {}) };
   const cresc = fases.map((_, i) => r.crescimento_fases?.[i] ?? null);
 
   return (
@@ -158,9 +159,22 @@ export function RegrasProgramaSection({
               <CampoNumero valor={r.horizonte_meses ?? 0} onChange={(v) => mudar((d) => void (d.horizonte_meses = v || null))} largura="w-14" sufixo="meses (0 = o do base)" />
             </label>
             <label className="flex items-center gap-2">
+              O crescimento vem
+              <select
+                className="input !py-1.5 w-72"
+                value={r.modo_crescimento}
+                onChange={(e) => mudar((d) => void (d.modo_crescimento = e.target.value === "digitado" ? "digitado" : "investimento"))}
+              >
+                <option value="investimento">do que o investimento gasta em mídia</option>
+                <option value="digitado">do % digitado por fase</option>
+              </select>
+            </label>
+            {r.modo_crescimento === "digitado" && (
+            <label className="flex items-center gap-2">
               <input type="checkbox" checked={r.incluir_evolucao} onChange={(e) => mudar((d) => void (d.incluir_evolucao = e.target.checked))} />
               incluir as linhas de evolução (custos para crescer)
             </label>
+            )}
           </div>
 
           {r.instrumento === "mutuo_conversivel" && r.conversao && (
@@ -206,6 +220,15 @@ export function RegrasProgramaSection({
             </label>
           )}
 
+          {r.modo_crescimento === "investimento" && (
+            <p className="rounded-lg bg-surface p-3 text-[11.5px] text-text-muted">
+              Divisão padrão: {Math.round(verba.comercial_pct * 100)}% mídia, {Math.round(verba.produto_pct * 100)}% produto e{" "}
+              {Math.round((1 - verba.comercial_pct - verba.produto_pct) * 100)}% reserva, em {verba.meses} meses. A venda nova custa{" "}
+              {verba.custo_por_venda.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 })} de mídia (hipótese). Você
+              ajusta e vê a comparação com o plano base dentro do plano gerado.
+            </p>
+          )}
+          {r.modo_crescimento === "digitado" && (
           <div className="rounded-lg bg-surface p-3">
             <span className="text-[11px] font-semibold text-text-muted">
               Crescimento ao mês com o programa, por fase de maturidade (vazio = mantém o do plano base)
@@ -229,6 +252,7 @@ export function RegrasProgramaSection({
               ))}
             </div>
           </div>
+          )}
 
           {(
             [

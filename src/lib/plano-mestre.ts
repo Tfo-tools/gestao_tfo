@@ -7,6 +7,18 @@
  * direcionadores — o cálculo é refeito inteiro a cada mudança, nada fica gravado mês a mês.
  */
 import {
+  INVESTIMENTO_PADRAO,
+  LOGICA_PADRAO,
+  continuarDegraus,
+  decidirPessoas,
+  normalizarLogica,
+  papelDaRegra,
+  pdDoMes,
+  type DecisaoPessoas,
+  type InvestimentoPlano,
+  type LogicaPlanejamento,
+} from "@/lib/logica-planejamento";
+import {
   calcularImpostoSimples,
   calcularTributosPosSimples,
   LIMITE_SIMPLES_ANUAL,
@@ -443,6 +455,10 @@ export type Premissas = {
   reserva_caixa_meses: number;
   /** Mês ("AAAA-MM") em que a reserva começa; antes dele as sócias só cobrem caixa negativo. Vazio = desde o início. */
   reserva_caixa_inicio: string | null;
+  /** Como cada linha de custo cresce (versão 2, 22/12/2026); versão 1 = lógica anterior. */
+  logica: LogicaPlanejamento;
+  /** Plano com investimento: como o dinheiro do programa vira gasto e venda. null = sem investimento. */
+  investimento: InvestimentoPlano | null;
 };
 
 export type ConsultoriaPremissas = {
@@ -587,6 +603,8 @@ export const PREMISSAS_PADRAO: Premissas = {
     ],
   },
   closer: { automatico: false, tempo_pct: 0.5, horas_mes_socias: 320 },
+  logica: LOGICA_PADRAO,
+  investimento: null,
 };
 
 /** Completa premissas salvas com os padrões (campos novos não quebram planos antigos). */
@@ -614,6 +632,8 @@ export function normalizarPremissas(p: Partial<Premissas> | null | undefined): P
     canal: { ...base.canal, ...(p.canal ?? {}) },
     closer: { ...base.closer, ...(p.closer ?? {}) },
     indices: p.indices ? { ...FOCUS_07_12_2026, ...p.indices } : null,
+    logica: normalizarLogica(p.logica),
+    investimento: p.investimento ? { ...INVESTIMENTO_PADRAO, ...p.investimento } : null,
   };
 }
 
@@ -703,6 +723,26 @@ export function valorEscala(x: number, faixas: Faixa[], depois?: Depois): number
   }
   return valor;
 }
+
+/** Linhas que o plano usa. Na lógica 2, o P&D em % da receita vale em todo plano, e as linhas de
+ * marketing da evolução saem do plano com investimento (a verba do investimento é quem as paga). */
+export function regraEntraNoPlano(r: Regra, p: Premissas): boolean {
+  if (r.grupo === "estrutura") return true;
+  if (r.grupo !== "evolucao") return false;
+  if (p.logica.versao !== 1) {
+    if (papelDaRegra(r) === "pd_percentual") return true;
+    if (p.investimento) return false;
+  }
+  return p.incluir_evolucao;
+}
+
+/** Linhas calculadas pela lógica, com a conta do plano de contas em que aparecem. */
+export const LINHAS_DA_LOGICA = {
+  __bdr_clt: { codigo: "2.1.4", nome: "BDR contratado (CLT): salário com encargos e comissão", folha: true },
+  __entrega_clt: { codigo: "1.1.3", nome: "Equipe de implantação e CS (CLT)", folha: true },
+  __midia_investimento: { codigo: "2.1.1", nome: "Mídia paga com o investimento", folha: false },
+  __produto_investimento: { codigo: "2.2.1", nome: "Reforço de produto com o investimento", folha: false },
+} as const;
 
 function ativaNoMes(regra: Regra, mes: string): boolean {
   if (regra.data_inicio && mes < regra.data_inicio.slice(0, 7)) return false;
@@ -913,6 +953,8 @@ export type MesPlano = {
   custosProgramasPor: Record<string, number>; // despesas pagas pela subvenção, por programa
   contrapartidaPor: Record<string, number>; // contrapartida da TFO, por programa
   aportesPor: Record<string, number>; // nome do programa -> aporte do mês
+  /** Subvenção reconhecida no mês, no valor das despesas que ela paga (entra no EBITDA com elas). */
+  subvencao: number;
   complementoFatorR: number; // pró-labore somado para manter o Anexo III (quando a decisão é complementar)
   /** Capital que as sócias colocam no mês para o caixa não ficar abaixo da reserva mínima. */
   aporteSocias: number;
@@ -1049,22 +1091,67 @@ export function contextoRegras(
   };
 }
 
+/** Valor e mês da 1ª parcela do programa que paga o investimento, lidos das parcelas do plano. */
+function dinheiroDoInvestimento(p: Premissas): { valor: number; inicio: number } | null {
+  const prog = p.investimento ? (p.programas ?? []).find((x) => x.programa_id === p.investimento!.programa_id) : null;
+  const parcelas = (prog?.parcelas ?? []).filter((x) => x.valor > 0);
+  if (!parcelas.length) return null;
+  const valor = parcelas.reduce((s, x) => s + x.valor, 0);
+  return { valor, inicio: Math.min(...parcelas.map((x) => mesIndex(p.inicio, x.mes))) };
+}
+
+/** O mesmo plano sem o investimento: é a referência das vendas que já aconteceriam e da prova. */
+export function premissasSemInvestimento(p: Premissas): Premissas {
+  if (!p.investimento) return p;
+  return { ...p, investimento: null, programas: (p.programas ?? []).filter((x) => x.programa_id !== p.investimento!.programa_id) };
+}
+
 export function simularPlano(
   premissasEntrada: Partial<Premissas>,
   todasRegras: Regra[],
   tributos: ParametrosTributarios = PARAMETROS_TRIBUTARIOS_PADRAO,
   programasAprovados: ProgramaExecucao[] = [],
   cambio: { spreadPorMeio: Record<string, number>; spreadMedio: number | null } = { spreadPorMeio: {}, spreadMedio: null },
-  entradasConsultores?: number[],
 ): ResultadoPlano {
   const p = normalizarPremissas(premissasEntrada);
+  const rodar = (entradas: number[], extra: Interno = {}) => simularMeses(p, todasRegras, tributos, programasAprovados, cambio, entradas, extra);
   // Canal de consultores: primeiro simula para saber quando as consultorias deles começam; cada
   // consultor entra `antecedencia_meses` antes de ser preciso (contrato, treinamento, projeto acompanhado).
-  if (p.canal.ativo && !entradasConsultores) {
-    const previa = simularPlano(p, todasRegras, tributos, programasAprovados, cambio, []);
-    return simularPlano(p, todasRegras, tributos, programasAprovados, cambio, agendaConsultores(previa.meses, p.canal));
-  }
-  const entradas = entradasConsultores ?? [];
+  const agenda = (extra: Interno) => (p.canal.ativo ? agendaConsultores(rodar([], extra).meses, p.canal) : []);
+  if (p.logica.versao === 1) return rodar(agenda({}));
+
+  // Ordem da lógica 2: vendas (as do plano base + as que o investimento traz) → pessoas (terceirizado
+  // ou CLT) → folha e Fator R → pró-labore com o que faltar.
+  const semInvestimento = p.investimento && dinheiroDoInvestimento(p) ? premissasSemInvestimento(p) : null;
+  const base = semInvestimento ? simularPlano(semInvestimento, todasRegras, tributos, programasAprovados, cambio).meses : undefined;
+  const entradas = agenda({ base });
+  if (!p.logica.internalizar) return rodar(entradas, { base });
+  const previa = rodar(entradas, { base });
+  const ctx = contextoRegras(p, cambio);
+  const ativas = todasRegras.filter((r) => r.ativo && !p.regras_desligadas.includes(r.id));
+  const pessoas = decidirPessoas(previa.meses, ativas, p.logica, (mes) => reajusteGeral(ctx, mes));
+  return pessoas.bdrDesde || pessoas.entregaDesde ? rodar(entradas, { base, pessoas }) : previa;
+}
+
+/** Inflação acumulada desde o início do plano (1 quando o plano não reajusta custos). */
+function reajusteGeral(ctx: ContextoRegras, mes: string): number {
+  return ctx.custosPelaInflacao && ctx.indices ? fatorAniversarios(ctx.indices, ctx.inicioPlano, mes) : 1;
+}
+
+type Interno = { base?: MesPlano[]; pessoas?: DecisaoPessoas };
+
+function simularMeses(
+  p: Premissas,
+  todasRegras: Regra[],
+  tributos: ParametrosTributarios,
+  programasAprovados: ProgramaExecucao[],
+  cambio: { spreadPorMeio: Record<string, number>; spreadMedio: number | null },
+  entradas: number[],
+  interno: Interno,
+): ResultadoPlano {
+  const logica2 = p.logica.versao !== 1;
+  const dinheiro = interno.base ? dinheiroDoInvestimento(p) : null;
+  const inv = dinheiro ? p.investimento : null;
   const ctx = contextoRegras(p, cambio);
   // Preço de cada contrato: tabela reajustada em janeiro (o que vale na venda) × reajustes nos
   // aniversários do contrato. No modo "fixo", o % anual vale para todos a partir do início do plano.
@@ -1094,8 +1181,10 @@ export function simularPlano(
   // não entram mais no plano.
   const regras = todasRegras
     .filter((r) => r.ativo)
-    .filter((r) => r.grupo === "estrutura" || (r.grupo === "evolucao" && p.incluir_evolucao))
-    .filter((r) => !p.regras_desligadas.includes(r.id));
+    .filter((r) => regraEntraNoPlano(r, p))
+    .filter((r) => !p.regras_desligadas.includes(r.id))
+    .map((r) => (logica2 ? continuarDegraus(r) : r));
+  const papeis = new Map(regras.map((r) => [r.id, logica2 ? papelDaRegra(r) : null]));
   const regrasEquipeVendas = regras.filter((r) => r.comportamento === "capacidade" && r.parametros?.equipe === "vendas");
 
   // Coortes: testes já são conhecidos; vendas são decididas mês a mês.
@@ -1129,6 +1218,21 @@ export function simularPlano(
     }
   }
   let caixaSemProgramas = p.caixa_inicial;
+
+  // Investimento: verba de mídia e de produto por mês; o que sobra é reserva de caixa.
+  const verbaMidia: number[] = new Array(n).fill(0);
+  const verbaProduto: number[] = new Array(n).fill(0);
+  if (inv && dinheiro) {
+    const duracaoGasto = Math.max(1, Math.round(inv.meses));
+    for (let k = 0; k < duracaoGasto; k++) {
+      const iM = dinheiro.inicio + Math.max(0, Math.round(inv.atraso_meses)) + k;
+      const iP = dinheiro.inicio + k;
+      if (iM >= 0 && iM < n) verbaMidia[iM] += (dinheiro.valor * inv.comercial_pct) / duracaoGasto;
+      if (iP >= 0 && iP < n) verbaProduto[iP] += (dinheiro.valor * inv.produto_pct) / duracaoGasto;
+    }
+  }
+  const gastoMidia: number[] = [];
+  let sobraVendaExtra = 0;
 
   const meses: MesPlano[] = [];
   const historico: { receita: number; folhaOutras: number; folhaFatorR: number }[] = [];
@@ -1201,6 +1305,18 @@ export function simularPlano(
           vendasConsultoriaMes = vendas;
         }
       }
+    }
+    // Plano com investimento: o que o plano base já venderia fica igual; a venda a mais nasce do gasto
+    // em mídia de `ciclo_meses` atrás, dividido pelo custo de cada venda.
+    if (inv && dinheiro && interno.base) {
+      const anterior = i > 0 ? Math.max(0, meses[i - 1].receita - interno.base[i - 1].receita) : 0;
+      gastoMidia[i] = verbaMidia[i] + (i > dinheiro.inicio ? inv.reinvestimento_pct * anterior : 0);
+      const pago = gastoMidia[i - Math.max(1, Math.round(inv.ciclo_meses))] ?? 0;
+      sobraVendaExtra += inv.custo_por_venda > 0 ? pago / inv.custo_por_venda : 0;
+      const extras = Math.floor(sobraVendaExtra + 1e-9);
+      sobraVendaExtra -= extras;
+      vendasConsultoriaMes = interno.base[i].vendasConsultoria;
+      vendasDiretasMes = interno.base[i].vendasDiretas + extras;
     }
     for (const [porte, q] of Object.entries(p.crescimento.modo === "fases" ? vendasPorPorte : distribuir(vendasConsultoriaMes))) {
       if (q > 0) coortes.push({ porte, quantidade: q, inicio: i, teste: false });
@@ -1388,11 +1504,30 @@ export function simularPlano(
         custos[linhaDreDoCodigo(CONTA_HOSPEDAGEM)] += pr.hospedagem;
         continue;
       }
-      const v = r.parametros?.gatilho === "closer" && !closerAtivo ? 0 : custoDaRegra(r, mes, d, undefined, ctx);
+      const papel = papeis.get(r.id);
+      let v = r.parametros?.gatilho === "closer" && !closerAtivo ? 0 : custoDaRegra(r, mes, d, undefined, ctx);
+      if (papel === "midia_excedente") v = 0; // tráfego pago só existe com investimento
+      else if (papel === "pd_percentual" && ativaNoMes(r, mes))
+        v = pdDoMes(doAnoAnterior.reduce((s, m) => s + m.receita - m.impostos, 0), p.logica, reajusteGeral(ctx, mes));
+      else if (papel === "bdr") {
+        if (interno.pessoas?.bdr[i] != null) v = 0;
+        else if (p.logica.bdr_vendas === "socias") v = custoDaRegra(r, mes, { ...d, clientes_novos: d.vendas_consultoria }, undefined, ctx);
+      } else if ((papel === "implantacao" || papel === "cs") && interno.pessoas?.entrega[i] != null) v = 0;
       porRegra[r.id] = v;
       custos[linhaDreDoCodigo(r.codigo)] += v;
       if (r.e_folha) folhaOutras += v;
     }
+    // Linhas que a lógica calcula sozinha (não são regras cadastradas).
+    const lancar = (id: keyof typeof LINHAS_DA_LOGICA, v: number) => {
+      if (!v) return;
+      porRegra[id] = v;
+      custos[linhaDreDoCodigo(LINHAS_DA_LOGICA[id].codigo)] += v;
+      if (LINHAS_DA_LOGICA[id].folha) folhaOutras += v;
+    };
+    lancar("__bdr_clt", interno.pessoas?.bdr[i] ?? 0);
+    lancar("__entrega_clt", interno.pessoas?.entrega[i] ?? 0);
+    lancar("__midia_investimento", gastoMidia[i] ?? 0);
+    lancar("__produto_investimento", inv ? verbaProduto[i] : 0);
     const ult = historico.slice(-11);
     const receita12 = ult.reduce((s, h) => s + h.receita, 0);
     const folhaOutras12 = ult.reduce((s, h) => s + h.folhaOutras + h.folhaFatorR, 0) + folhaOutras;
@@ -1482,10 +1617,15 @@ export function simularPlano(
       }
     }
 
-    const resultado = receita - impostos - custoTotal - custosProgramas;
+    // Subvenção entra no EBITDA junto da despesa que ela paga (CFC 1.143/08). No caixa ela já está nos
+    // aportes, por isso sai da conta do caixa para não somar duas vezes.
+    const subvencao = logica2
+      ? Object.values(custosProgramasPor).reduce((s, x) => s + x, 0) + (inv?.subvencao ? verbaProduto[i] + verbaMidia[i] : 0)
+      : 0;
+    const resultado = receita - impostos - custoTotal - custosProgramas + subvencao;
     const aportes = aportesPorMes[i];
-    caixaSemProgramas += resultado;
-    caixa += resultado + aportes;
+    caixaSemProgramas += resultado - subvencao;
+    caixa += resultado - subvencao + aportes;
     if (receita > 0) aliquotaReferencia = aliquota;
 
     // Reserva mínima: meses de custo fixo (contas classificadas como fixas no plano de contas). O que
@@ -1494,7 +1634,10 @@ export function simularPlano(
     let aporteSocias = 0;
     if (p.reserva_caixa_meses > 0) {
       const custoFixo =
-        regras.filter((r) => r.classificacao === "fixa").reduce((s, r) => s + (porRegra[r.id] ?? 0), 0) + complementoFatorR;
+        regras.filter((r) => r.classificacao === "fixa").reduce((s, r) => s + (porRegra[r.id] ?? 0), 0) +
+        complementoFatorR +
+        (interno.pessoas?.bdr[i] ?? 0) +
+        (interno.pessoas?.entrega[i] ?? 0);
       reservaCaixa = !p.reserva_caixa_inicio || mes >= p.reserva_caixa_inicio ? p.reserva_caixa_meses * custoFixo : 0;
       if (caixa < reservaCaixa) {
         aporteSocias = reservaCaixa - caixa;
@@ -1537,6 +1680,7 @@ export function simularPlano(
       custosProgramasPor,
       contrapartidaPor,
       aportesPor: aportesPorNome[i],
+      subvencao,
       complementoFatorR,
       aporteSocias,
       reservaCaixa,

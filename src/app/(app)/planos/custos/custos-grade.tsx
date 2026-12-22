@@ -8,6 +8,8 @@ import {
   custoDaRegra,
   DIRECIONADORES,
   linhaDreDoCodigo,
+  LINHAS_DA_LOGICA,
+  regraEntraNoPlano,
   simularPlano,
   type Direcionadores,
   type Premissas,
@@ -53,7 +55,7 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
   const colunas = useMemo(() => montarColunas(r.meses, visao), [r, visao]);
 
   // Linhas que aparecem: ativas e do tipo que o cenário usa. Desativadas não aparecem.
-  const visiveis = regras.filter((x) => x.ativo && (x.grupo === "estrutura" || (x.grupo === "evolucao" && premissas.incluir_evolucao)));
+  const visiveis = regras.filter((x) => x.ativo && regraEntraNoPlano(x, premissas));
   const grupos = contas.filter((c) => nivel(c.codigo) === 2);
   const contasDoGrupo = (g: string) => contas.filter((c) => c.codigo.startsWith(`${g}.`) && nivel(c.codigo) >= 3);
   const regrasDaConta = (codigo: string) => visiveis.filter((x) => x.codigo === codigo);
@@ -67,10 +69,17 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
         ? (m: (typeof r.meses)[number]) => m.repasseParceiros + m.comissaoParceiros
         : null;
 
+  // Linhas que a lógica calcula sozinha (CLT quando compensa, mídia e produto do investimento).
+  const daLogica = (codigo: string) =>
+    Object.entries(LINHAS_DA_LOGICA)
+      .filter(([id, l]) => l.codigo === codigo && r.meses.some((m) => (m.porRegra[id] ?? 0) !== 0))
+      .map(([id, l]) => ({ id, nome: l.nome, folha: l.folha }));
+
   const valorRegra = (id: string) => (c: (typeof colunas)[number]) => somaCol(c, (m) => m.porRegra[id] ?? 0);
   const valorConta = (codigo: string) => (c: (typeof colunas)[number]) =>
     regrasDaConta(codigo).reduce((s, x) => s + somaCol(c, (m) => m.porRegra[x.id] ?? 0), 0) +
     viagensDaConta(codigo).reduce((s, x) => s + somaCol(c, (m) => m.porRegra[`${x.id}|${codigo}`] ?? 0), 0) +
+    daLogica(codigo).reduce((s, x) => s + somaCol(c, (m) => m.porRegra[x.id] ?? 0), 0) +
     (complemento(codigo) ? somaCol(c, complemento(codigo)!) : 0);
   const valorGrupo = (g: string) => (c: (typeof colunas)[number]) => somaCol(c, (m) => m.custos[linhaDreDoCodigo(`${g}.0`)]);
   const total = (c: (typeof colunas)[number]) => somaCol(c, (m) => m.custoTotal);
@@ -217,6 +226,15 @@ export function CustosGrade({ cenarioId, premissas, premissasCalculo, regras, co
                                     Viagens das feiras: {x.nome} <span className="text-[10.5px]">(edite na tabela de feiras, em 2.1.8)</span>
                                   </td>
                                   {celulas((col) => somaCol(col, (m) => m.porRegra[`${x.id}|${c.codigo}`] ?? 0))}
+                                  <td />
+                                </tr>
+                              ))}
+                              {daLogica(c.codigo).map((x) => (
+                                <tr key={x.id} className="border-t border-border-soft text-text-muted">
+                                  <td className="sticky left-0 z-10 bg-surface py-1.5 pr-4" style={{ paddingLeft: 48 + (nivel(c.codigo) - 3) * 14 }}>
+                                    {x.nome} <span className="text-[10.5px]">(calculado pela lógica do plano{x.folha ? "; conta como folha" : ""})</span>
+                                  </td>
+                                  {celulas(valorRegra(x.id))}
                                   <td />
                                 </tr>
                               ))}
