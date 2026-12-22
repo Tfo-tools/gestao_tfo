@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { rotuloMes, type MesPlano, type ResultadoPlano } from "@/lib/plano-mestre";
+import { type MesPlano, type ResultadoPlano } from "@/lib/plano-mestre";
 import { brl, num, pct } from "../../formato";
 import { CabecalhoGrade, montarColunas, somaCol, ultimoCol, type Coluna, type Visao } from "../../grade";
 
@@ -207,13 +207,13 @@ export function TabelaEbitda({ meses, visao, apoio }: { meses: MesPlano[]; visao
 }
 
 type DecisaoR = "anexo_v" | "complementar" | "automatico";
-const NOME_DECISAO: Record<DecisaoR, string> = {
-  anexo_v: "aceitar o Anexo V",
-  complementar: "complementar o pró-labore e manter o Anexo III",
-  automatico: "automático: complementa só nos meses em que sai mais barato que o Anexo V",
+const BOTAO_DECISAO: Record<DecisaoR, string> = {
+  automatico: "Automático: o mais barato em cada mês",
+  complementar: "Ficar no Anexo III",
+  anexo_v: "Ficar no Anexo V",
 };
 
-/** Fator R abaixo de 28%: compara aceitar o Anexo V, complementar sempre e o automático, ano a ano. */
+/** Fator R abaixo de 28%: depois da escolha fica uma linha; "Mudar" abre a comparação dos dois anexos. */
 export function DecisaoFatorR({
   atual,
   rV,
@@ -231,89 +231,111 @@ export function DecisaoFatorR({
   pendente: boolean;
   onDecidir: (d: DecisaoR) => void;
 }) {
+  const [aberto, setAberto] = useState(false);
   if (!simples) return null;
   const abaixo = rV.meses.filter((m) => m.regime === "simples_v");
-  const complementoTotal = rC.meses.reduce((s, m) => s + m.complementoFatorR, 0);
-  if (abaixo.length === 0 && complementoTotal === 0) return null;
+  const proLabore = (ms: MesPlano[]) => ms.reduce((s, m) => s + m.complementoFatorR, 0);
+  const imposto = (ms: MesPlano[]) => ms.reduce((s, m) => s + m.impostos, 0);
+  const ebitda = (ms: MesPlano[]) => ms.reduce((s, m) => s + m.resultado, 0);
+  if (abaixo.length === 0 && proLabore(rC.meses) === 0) return null;
 
   const anos = [...new Set(rV.meses.map((m) => m.mes.slice(0, 4)))];
-  const doAno = (r: ResultadoPlano, a: string) => r.meses.filter((m) => m.mes.startsWith(a));
-  const custo = (ms: MesPlano[]) => ms.reduce((s, m) => s + m.impostos + m.complementoFatorR, 0);
-  const linhas = anos
-    .map((a) => {
-      const v = doAno(rV, a);
-      const c = doAno(rC, a);
-      const auto = doAno(atual, a);
-      return {
-        a,
-        v: custo(v),
-        c: custo(c),
-        comp: c.reduce((s, m) => s + m.complementoFatorR, 0),
-        auto: custo(auto),
-        mesesComp: auto.filter((m) => m.complementoFatorR > 0).length,
-      };
-    })
-    .filter((l) => Math.abs(l.v - l.c) > 1 || l.comp > 0);
-  const tot = (k: "v" | "c" | "auto") => linhas.reduce((s, l) => s + l[k], 0);
+  const linha = (rotulo: string, filtro: (m: MesPlano) => boolean) => {
+    const c = rC.meses.filter(filtro);
+    const v = rV.meses.filter(filtro);
+    return { rotulo, iii: imposto(c), v: imposto(v), pl: proLabore(c), eIII: ebitda(c), eV: ebitda(v) };
+  };
+  const linhas = anos.map((a) => linha(a, (m) => m.mes.startsWith(a)));
+  const total = linha("Total", () => true);
+  const economia = total.v - total.iii;
+  const plAtual = proLabore(atual.meses);
+  const mesesNoIII = atual.meses.filter((m) => m.complementoFatorR > 0).length;
+  const resumo =
+    decisao === "complementar"
+      ? `ficar no Anexo III, com ${brl(plAtual)} de pró-labore no período`
+      : decisao === "anexo_v"
+        ? "ficar no Anexo V, sem pró-labore a mais"
+        : mesesNoIII
+          ? `automático, no Anexo III em ${mesesNoIII} mês(es), com ${brl(plAtual)} de pró-labore`
+          : "automático, no Anexo V, que é o mais barato para a empresa em todo o período";
 
+  if (!aberto)
+    return (
+      <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-cream-deep bg-cream/60 px-5 py-3 text-[12.5px]">
+        <b>Fator R:</b>
+        <span>{resumo}.</span>
+        {pendente && <span className="text-text-muted">Salve o plano para gravar.</span>}
+        <button type="button" onClick={() => setAberto(true)} className="ml-auto rounded-md border border-border bg-surface px-3 py-1 text-xs font-medium">
+          Mudar
+        </button>
+      </div>
+    );
+
+  const celula = "text-right tabular-nums";
+  const barato = total.iii + total.pl <= total.v ? "III" : "V";
   return (
     <section className="mb-5 rounded-xl border border-cream-deep bg-cream/60 p-5">
-      <h2 className="font-heading text-[15px] font-semibold">Decisão: Fator R</h2>
-      <p className="mt-1 text-[12.5px]">
-        Sem ajuste, a folha fica abaixo de 28% da receita dos últimos 12 meses em {abaixo.length} mês(es)
-        {abaixo[0] ? `, a partir de ${rotuloMes(abaixo[0].mes)}` : ""}, e o serviço vai para o Anexo V do Simples (alíquota maior). Custo de
-        cada saída para a empresa (impostos + pró-labore a mais):
+      <div className="flex items-center justify-between">
+        <h2 className="font-heading text-[15px] font-semibold">Fator R: em qual anexo do Simples ficar</h2>
+        <button type="button" onClick={() => setAberto(false)} className="text-xs font-medium text-primary-deep">
+          Fechar
+        </button>
+      </div>
+      <p className="mt-1 max-w-[860px] text-[12.5px]">
+        O Anexo III tem imposto menor, mas exige que a folha seja pelo menos 28% da receita. Para chegar lá, o plano paga pró-labore a mais às
+        sócias. Esse valor não é uma retirada combinada: existe só para ficar no Anexo III.
       </p>
-      <table className="mt-3 w-full max-w-[820px] text-[12px]">
-        <thead>
-          <tr className="border-b border-border text-[11px] text-text-muted">
-            <th className="py-1.5 text-left">Ano</th>
-            <th className="text-right">Aceitar o Anexo V</th>
-            <th className="text-right">Complementar sempre</th>
-            <th className="text-right">(pró-labore a mais)</th>
-            {decisao === "automatico" && <th className="text-right">Automático</th>}
-            {decisao === "automatico" && <th className="text-right">meses complementados</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {linhas.map((l) => (
-            <tr key={l.a} className="border-b border-border-soft">
-              <td className="py-1.5">{l.a}</td>
-              <td className="text-right tabular-nums">{brl(l.v)}</td>
-              <td className={`text-right tabular-nums ${l.c > l.v ? "text-danger" : "text-success"}`}>{brl(l.c)}</td>
-              <td className="text-right tabular-nums text-text-muted">{brl(l.comp)}</td>
-              {decisao === "automatico" && <td className="text-right font-medium tabular-nums">{brl(l.auto)}</td>}
-              {decisao === "automatico" && <td className="text-right tabular-nums">{l.mesesComp}</td>}
+      <p className="mt-2 text-[13px] font-medium">
+        {barato === "V"
+          ? `Para a empresa, o Anexo V sai mais barato: ficar no III economiza ${brl(economia)} de imposto e custa ${brl(total.pl)} de pró-labore.`
+          : `Para a empresa, o Anexo III sai mais barato: economiza ${brl(economia)} de imposto e custa ${brl(total.pl)} de pró-labore.`}
+      </p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full max-w-[980px] text-[12px]">
+          <thead>
+            <tr className="border-b border-border text-[11px] text-text-muted">
+              <th className="py-1.5 text-left">Ano</th>
+              <th className="text-right">Imposto no Anexo III</th>
+              <th className="text-right">Imposto no Anexo V</th>
+              <th className="text-right">Economia de imposto no III</th>
+              <th className="text-right">Pró-labore para ficar no III</th>
+              <th className="text-right">EBITDA no III</th>
+              <th className="text-right">EBITDA no V</th>
             </tr>
-          ))}
-          <tr className="font-semibold">
-            <td className="py-1.5">Total</td>
-            <td className="text-right tabular-nums">{brl(tot("v"))}</td>
-            <td className="text-right tabular-nums">{brl(tot("c"))}</td>
-            <td />
-            {decisao === "automatico" && <td className="text-right tabular-nums">{brl(tot("auto"))}</td>}
-            {decisao === "automatico" && <td />}
-          </tr>
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {[...linhas, total].map((l) => (
+              <tr key={l.rotulo} className={l === total ? "font-semibold" : "border-b border-border-soft"}>
+                <td className="py-1.5">{l.rotulo}</td>
+                <td className={celula}>{brl(l.iii)}</td>
+                <td className={celula}>{brl(l.v)}</td>
+                <td className={celula}>{brl(l.v - l.iii)}</td>
+                <td className={celula}>{brl(l.pl)}</td>
+                <td className={celula}>{brl(l.eIII)}</td>
+                <td className={celula}>{brl(l.eV)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p className="mt-2 text-[11px] text-text-muted">
-        O automático compara, mês a mês, o pró-labore necessário para manter a folha no ritmo de 28% da receita com a diferença de imposto entre
-        os anexos, e só complementa quando compensa. O pró-labore a mais vira renda das sócias, com INSS e imposto de renda na pessoa física,
-        que não entram nesta conta.
+        O pró-labore vai para as sócias, com INSS e imposto de renda na pessoa física, que não entram nesta conta. Confirme com o contador.
       </p>
-      <div className="mt-3 flex flex-wrap gap-2 text-xs">
-        {(["automatico", "anexo_v", "complementar"] as DecisaoR[]).map((d) => (
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        {(["complementar", "anexo_v", "automatico"] as DecisaoR[]).map((d) => (
           <button
             key={d}
-            onClick={() => onDecidir(d)}
+            type="button"
+            aria-pressed={decisao === d}
+            onClick={() => {
+              onDecidir(d);
+              setAberto(false);
+            }}
             className={`rounded-md px-3 py-1.5 ${decisao === d ? "bg-wine-deep text-white" : "border border-border bg-surface"}`}
           >
-            {d === "automatico" ? "Automático" : d === "anexo_v" ? "Aceitar o Anexo V" : "Complementar sempre"}
+            {BOTAO_DECISAO[d]}
           </button>
         ))}
-        <span className="self-center text-text-muted">
-          {pendente ? "Salve o plano para gravar a decisão." : `Decisão gravada: ${NOME_DECISAO[decisao]}.`}
-        </span>
       </div>
     </section>
   );

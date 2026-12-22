@@ -500,6 +500,47 @@ export async function alternarVinculoCenario(
   revalidatePath("/relatorios");
 }
 
+/** Plano gerado que ainda usa o nome do programa (os que a sócia renomeou ficam como estão). */
+function usaNomeDoPrograma(nomePlano: string, nomePrograma: string): boolean {
+  return nomePlano === nomePrograma || nomePlano.startsWith(`${nomePrograma} — `);
+}
+
+/** Troca o nome do programa e, se pedido, o nome nos planos já gerados. Nenhum número muda. */
+export async function renomearPrograma(id: string, nomeNovo: string, nosPlanos: boolean): Promise<ActionState> {
+  const nome = nomeNovo.trim();
+  if (!nome) return { error: "Dê um nome para o programa." };
+  const supabase = await createClient();
+  const { data: programa } = await supabase.from("programas_investimento").select("nome").eq("id", id).single();
+  if (!programa) return { error: "Programa não encontrado." };
+  const antigo = String(programa.nome);
+  if (antigo === nome) return { error: null, success: true };
+  const { error } = await supabase.from("programas_investimento").update({ nome, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) return { error: "Não foi possível trocar o nome." };
+
+  let falhas = 0;
+  if (nosPlanos) {
+    const { data: planos } = await supabase.from("pm_planos").select("id, nome, descricao, premissas");
+    for (const pl of planos ?? []) {
+      const premissas = pl.premissas as { programas?: { programa_id?: string | null; nome: string }[] } | null;
+      const doPrograma = (premissas?.programas ?? []).some((x) => x.programa_id === id);
+      if (!doPrograma) continue;
+      const patch: Record<string, unknown> = {
+        premissas: {
+          ...premissas,
+          programas: (premissas?.programas ?? []).map((x) => (x.programa_id === id && x.nome === antigo ? { ...x, nome } : x)),
+        },
+      };
+      if (usaNomeDoPrograma(pl.nome, antigo)) patch.nome = nome + pl.nome.slice(antigo.length);
+      if (pl.descricao) patch.descricao = String(pl.descricao).replace(`as regras de ${antigo} (Captações)`, () => `as regras de ${nome} (Captações)`);
+      const { error: erroPlano } = await supabase.from("pm_planos").update(patch).eq("id", pl.id);
+      if (erroPlano) falhas++;
+    }
+  }
+  revalidatePath("/fomento");
+  revalidatePath("/planos", "layout");
+  return falhas ? { error: `O programa mudou de nome, mas ${falhas} plano(s) ficaram com o nome antigo. Tente de novo.` } : { error: null, success: true };
+}
+
 /** Regras do programa para o plano (instrumento, valores, desembolso, conversão, horizonte,
  * crescimento com o programa, etapas e exigências). */
 export async function salvarRegrasPrograma(id: string, regras: RegrasPrograma): Promise<ActionState> {

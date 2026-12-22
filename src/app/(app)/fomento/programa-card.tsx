@@ -13,6 +13,7 @@ import {
   excluirParcela,
   excluirPrograma,
   excluirReavaliacao,
+  renomearPrograma,
   type ActionState,
 } from "./actions";
 import { calcularRetornoPrograma } from "@/lib/retorno-investidor";
@@ -115,19 +116,51 @@ export function ProgramaCard({
   const formRef = useRef<HTMLFormElement>(null);
   const [isPending, startTransition] = useTransition();
   const vinculadosSet = new Set(cenariosVinculados);
+  const [aberto, setAberto] = useState(false);
+  const planejado = (programa.regras as { valor_planejado?: number | null } | null)?.valor_planejado;
+  const valor = Number(programa.valor_total ?? programa.valor_proposto ?? planejado ?? 0);
+  const emPreparacao = ["em_preparacao", "inscrito", "em_negociacao"].includes(programa.status);
 
   return (
-    <div className="rounded-xl border border-border bg-surface p-6">
+    <div className="rounded-xl border border-border bg-surface">
+      {/* Vem recolhido: uma linha por programa, para achar qualquer um sem rolar a tela. */}
+      <button
+        type="button"
+        aria-expanded={aberto}
+        onClick={() => setAberto((x) => !x)}
+        className="flex w-full flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl px-5 py-4 text-left hover:bg-bg/60"
+      >
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-primary-fill text-[12px] leading-none text-primary-deep">
+          {aberto ? "−" : "+"}
+        </span>
+        <span className="font-heading text-[14.5px] font-semibold">
+          {programa.nome}
+        </span>
+        <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-semibold text-primary-deep">
+          {TIPO_LABEL[programa.tipo] ?? programa.tipo.toUpperCase()}
+        </span>
+        <span className="ml-auto flex flex-wrap items-center gap-x-5 text-[12px] text-text-muted">
+          <span>{STATUS_LABEL[programa.status] ?? programa.status}</span>
+          <span className="font-mono font-semibold text-text">
+            {valor > 0 ? formatBRL(valor) : "valor a definir"}
+          </span>
+          {(emPreparacao || planosDoPrograma.length > 0) && (
+            <span>
+              {planosDoPrograma.length === 0
+                ? "nenhum plano"
+                : planosDoPrograma.length === 1
+                  ? "1 plano"
+                  : `${planosDoPrograma.length} planos`}
+            </span>
+          )}
+        </span>
+      </button>
+
+      {/* Fica montado mesmo recolhido: as regras se salvam sozinhas e nada se perde ao fechar. */}
+      <div hidden={!aberto} className="border-t border-border-soft p-6 pt-4">
       <div className="mb-4 flex items-start justify-between">
         <div>
-          <div className="mb-1.5 flex items-center gap-2">
-            <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-semibold text-primary-deep">
-              {TIPO_LABEL[programa.tipo] ?? programa.tipo.toUpperCase()}
-            </span>
-            <span className="font-heading text-[14.5px] font-semibold">
-              {programa.nome}
-            </span>
-          </div>
+          <NomeDoPrograma programa={programa} planos={planosDoPrograma} />
           {programa.observacoes && (
             <p className="text-[11.5px] text-text-muted">
               {programa.observacoes}
@@ -175,7 +208,7 @@ export function ProgramaCard({
 
       {/* Regras para gerar o plano só enquanto o programa está em preparação ou negociação:
           programa aprovado ou em execução não é editado por aqui. */}
-      {["em_preparacao", "inscrito", "em_negociacao"].includes(programa.status) && (
+      {emPreparacao && (
         <RegrasProgramaSection programa={programa} planos={planosDoPrograma} fases={fasesMaturidade} />
       )}
 
@@ -347,7 +380,87 @@ export function ProgramaCard({
           })}
         </div>
       </div>
+      </div>
     </div>
+  );
+}
+
+/** Troca o nome do programa ali mesmo; os planos já gerados só mudam se a sócia marcar. */
+function NomeDoPrograma({
+  programa,
+  planos,
+}: {
+  programa: Programa;
+  planos: PlanoDoPrograma[];
+}) {
+  const [editando, setEditando] = useState(false);
+  const [nome, setNome] = useState(programa.nome);
+  const [nosPlanos, setNosPlanos] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+  const [salvando, iniciar] = useTransition();
+
+  if (!editando)
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setNome(programa.nome);
+          setErro(null);
+          setEditando(true);
+        }}
+        className="mb-1.5 text-[11px] font-medium text-primary-deep underline"
+      >
+        Editar nome
+      </button>
+    );
+  return (
+    <form
+      className="mb-3 flex flex-col gap-2 rounded-lg bg-bg p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        iniciar(async () => {
+          const res = await renomearPrograma(programa.id, nome, nosPlanos && planos.length > 0);
+          setErro(res.error);
+          if (!res.error) setEditando(false);
+        });
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          autoFocus
+          aria-label="Nome do programa"
+          value={nome}
+          onChange={(e) => setNome(e.target.value)}
+          className="input w-[320px]"
+        />
+        <button
+          type="submit"
+          disabled={salvando || !nome.trim()}
+          className="rounded-lg bg-wine-deep px-3 py-1.5 text-[11.5px] font-medium text-white disabled:opacity-60"
+        >
+          {salvando ? "Salvando…" : "Salvar nome"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setEditando(false)}
+          className="text-[11.5px] text-text-muted"
+        >
+          Cancelar
+        </button>
+      </div>
+      {planos.length > 0 && (
+        <label className="flex items-center gap-2 text-[11.5px]">
+          <input
+            type="checkbox"
+            checked={nosPlanos}
+            onChange={(e) => setNosPlanos(e.target.checked)}
+          />
+          trocar também em {planos.length === 1 ? "1 plano já gerado" : `${planos.length} planos já gerados`} (os que você
+          renomeou à mão mantêm o nome; nenhum número muda)
+        </label>
+      )}
+      {erro && <p className="text-[11px] text-danger">{erro}</p>}
+    </form>
   );
 }
 

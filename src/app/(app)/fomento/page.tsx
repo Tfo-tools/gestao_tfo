@@ -65,7 +65,7 @@ export default async function FomentoPage() {
         <NovoProgramaForm />
       </div>
 
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2.5">
         {(programas ?? []).map((p) => (
           <ProgramaCard
             key={p.id}

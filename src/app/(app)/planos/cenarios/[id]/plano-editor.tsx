@@ -24,7 +24,7 @@ import type { ParametrosTributarios } from "@/lib/impostos";
 import { salvarPremissas } from "../../actions";
 import type { CambioPlano } from "@/lib/plano-mestre-dados";
 import { PainelIndices } from "./indices";
-import { CampoMes, CampoNumero, CampoPct, Secao } from "../../campos";
+import { CampoMes, CampoNumero, CampoPct, Secao, SecaoFechada } from "../../campos";
 import { brl, num } from "../../formato";
 import { BotoesVisao, type Visao } from "../../grade";
 
@@ -104,6 +104,9 @@ export function PlanoEditor({
     });
   }
 
+  const resumoProgramas = (p.programas ?? []).length
+    ? (p.programas ?? []).map((x) => `${x.nome}, ${brl(x.parcelas.reduce((t, y) => t + (y.valor || 0), 0))}`).join(" · ")
+    : "nenhum neste cenário";
 
   return (
     <div className="max-w-[1180px]">
@@ -143,6 +146,38 @@ export function PlanoEditor({
         </div>
       </Secao>
 
+
+      <Secao titulo="Indicadores do cenário">
+        <div className="mb-4 grid grid-cols-3 gap-3 xl:grid-cols-6">
+          <Cartao
+            titulo={r.totalAporteSocias > 0 ? "Aporte das sócias" : "Necessidade de caixa"}
+            valor={r.totalAporteSocias > 0 ? brl(r.totalAporteSocias) : r.valeCaixa < 0 ? brl(-r.valeCaixa) : "não há"}
+            nota={
+              r.totalAporteSocias > 0
+                ? `com reserva de ${num(p.reserva_caixa_meses)} mês(es) de custo fixo${p.reserva_caixa_inicio ? ` a partir de ${rotuloMes(p.reserva_caixa_inicio)}` : ""}`
+                : r.mesVale
+                  ? `pior momento em ${rotuloMes(r.mesVale)}`
+                  : "o caixa nunca fica negativo"
+            }
+            destaque
+          />
+          <Cartao
+            titulo="Caixa com os programas"
+            valor={r.totalAportes > 0 ? (r.valeComProgramas < 0 ? `falta ${brl(-r.valeComProgramas)}` : "cobre") : "sem programa"}
+            nota={r.totalAportes > 0 ? `aportes de ${brl(r.totalAportes)}` : "inclua um programa abaixo"}
+          />
+          <Cartao titulo="Resultado positivo a partir de" valor={r.breakEven ? rotuloMes(r.breakEven) : "não chega"} nota="e se mantém até o fim" />
+          <Cartao titulo={`Receita em ${p.horizonte_meses} meses`} valor={brl(r.receitaTotal)} nota={`resultado ${brl(r.resultadoTotal)}`} />
+          <Cartao titulo="Clientes pagando no fim" valor={num(r.clientesFinal)} nota={`${rotuloMes(r.meses[r.meses.length - 1]?.mes ?? p.inicio)}`} />
+          <Cartao
+            titulo="Mensalidade média (mix final)"
+            valor={r.ticketMedioMensalidade ? brl(r.ticketMedioMensalidade) : "—"}
+            nota="pelo mix da última fase"
+          />
+        </div>
+        <PainelIndicadores ind={ind} anos={porAno} semResumo />
+      </Secao>
+
       <DecisaoFatorR
         atual={r}
         rV={rV}
@@ -153,42 +188,18 @@ export function PlanoEditor({
         onDecidir={(d) => mudar((x) => void (x.fator_r_decisao = d))}
       />
 
-      <div className="mb-5 grid grid-cols-3 gap-3 xl:grid-cols-6">
-        <Cartao
-          titulo={r.totalAporteSocias > 0 ? "Aporte das sócias" : "Necessidade de caixa"}
-          valor={r.totalAporteSocias > 0 ? brl(r.totalAporteSocias) : r.valeCaixa < 0 ? brl(-r.valeCaixa) : "não há"}
-          nota={
-            r.totalAporteSocias > 0
-              ? `com reserva de ${num(p.reserva_caixa_meses)} mês(es) de custo fixo${p.reserva_caixa_inicio ? ` a partir de ${rotuloMes(p.reserva_caixa_inicio)}` : ""}`
-              : r.mesVale
-                ? `pior momento em ${rotuloMes(r.mesVale)}`
-                : "o caixa nunca fica negativo"
-          }
-          destaque
-        />
-        <Cartao
-          titulo="Caixa com os programas"
-          valor={r.totalAportes > 0 ? (r.valeComProgramas < 0 ? `falta ${brl(-r.valeComProgramas)}` : "cobre") : "sem programa"}
-          nota={r.totalAportes > 0 ? `aportes de ${brl(r.totalAportes)}` : "inclua um programa abaixo"}
-        />
-        <Cartao titulo="Resultado positivo a partir de" valor={r.breakEven ? rotuloMes(r.breakEven) : "não chega"} nota="e se mantém até o fim" />
-        <Cartao titulo={`Receita em ${p.horizonte_meses} meses`} valor={brl(r.receitaTotal)} nota={`resultado ${brl(r.resultadoTotal)}`} />
-        <Cartao titulo="Clientes pagando no fim" valor={num(r.clientesFinal)} nota={`${rotuloMes(r.meses[r.meses.length - 1]?.mes ?? p.inicio)}`} />
-        <Cartao
-          titulo="Mensalidade média (mix final)"
-          valor={r.ticketMedioMensalidade ? brl(r.ticketMedioMensalidade) : "—"}
-          nota="pelo mix da última fase"
-        />
-      </div>
-
-      <Secao
+      <SecaoFechada
         titulo="Lógica do plano: como cada linha cresce"
+        resumo={p.logica.versao === 1 ? "lógica anterior" : pCalculo.investimento ? "curva com investimento" : "sem investimento"}
         ajuda="Mídia e vendas puxam os clientes; a entrega acompanha as vendas; o administrativo sobe em degraus; o P&D segue um % da receita do próprio ano; e o pró-labore completa só a folha que faltar para o Fator R."
       >
         <PainelLogica p={pCalculo} resultado={r} base={rBase} simular={(x) => simularPlano(x, regras, tributos, programasAprovados, cambio)} mudar={mudar} />
-      </Secao>
+      </SecaoFechada>
 
-      <Secao titulo="Premissas gerais: contratos, preços, impostos e caixa">
+      <SecaoFechada
+        titulo="Premissas gerais: contratos, preços, impostos e caixa"
+        resumo={`início em ${rotuloMes(p.inicio)}, ${num(p.horizonte_meses)} meses, caixa inicial de ${brl(p.caixa_inicial)}`}
+      >
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px]">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={p.incluir_evolucao} onChange={(e) => mudar((d) => void (d.incluir_evolucao = e.target.checked))} />
@@ -237,17 +248,19 @@ export function PlanoEditor({
           Contrato de 12 meses: o cliente só pode sair no aniversário. &quot;Simples (Fator R)&quot; calcula a alíquota efetiva pelo anexo III
           ou V, a partir da folha (linhas marcadas como folha nas regras).
         </p>
-      </Secao>
+      </SecaoFechada>
 
-      <Secao
+      <SecaoFechada
         titulo="Inflação, câmbio e reserva de caixa"
+        resumo={`reserva de ${num(p.reserva_caixa_meses)} mês(es) de custo fixo`}
         ajuda="Projeções oficiais do Boletim Focus (Banco Central). O número fica gravado com a data do boletim e só muda quando você decide atualizar."
       >
         <PainelIndices p={p} cambio={cambio} mudar={mudar} />
-      </Secao>
+      </SecaoFechada>
 
-      <Secao
+      <SecaoFechada
         titulo="Programas: fomento, aceleração e investimento"
+        resumo={resumoProgramas}
         ajuda="Programas aprovados (Centelha) entram sozinhos, pela prestação de contas: a despesa paga pelo programa aparece no resultado e o mesmo valor entra em aportes. Aqui você inclui programas ainda não aprovados (ex.: WOW) para simular."
       >
         <PainelProgramas
@@ -258,11 +271,8 @@ export function PlanoEditor({
           onRodada={(rodada) => mudar((d) => void (d.rodada = rodada))}
           conversaoPadrao={CONVERSAO_WOW}
         />
-      </Secao>
+      </SecaoFechada>
 
-      <Secao titulo="Indicadores do cenário">
-        <PainelIndicadores ind={ind} anos={porAno} />
-      </Secao>
 
     </div>
   );

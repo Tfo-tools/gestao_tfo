@@ -98,6 +98,28 @@ export function CampoMes({ valor, onChange }: { valor: string; onChange: (v: str
   return <input type="month" className="input !py-1.5 w-[150px]" value={valor} onChange={(e) => e.target.value && onChange(e.target.value)} />;
 }
 
+/** Seção que vem fechada, com um resumo na linha; o conteúdo só é montado quando ela abre. */
+export function SecaoFechada({ titulo, resumo, ajuda, children }: { titulo: string; resumo?: string; ajuda?: string; children: React.ReactNode }) {
+  const [aberta, setAberta] = useState(false);
+  return (
+    <section className="mb-3 rounded-xl border border-border bg-surface">
+      <button type="button" aria-expanded={aberta} onClick={() => setAberta((x) => !x)} className="flex w-full items-center gap-3 px-5 py-3.5 text-left">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-primary-fill text-[12px] leading-none text-primary-deep">
+          {aberta ? "−" : "+"}
+        </span>
+        <span className="shrink-0 font-heading text-[15px] font-semibold">{titulo}</span>
+        {resumo && <span className="min-w-0 truncate text-[12px] text-text-muted">{resumo}</span>}
+      </button>
+      {aberta && (
+        <div className="border-t border-border-soft px-5 pb-5 pt-3">
+          {ajuda && <p className="mb-3 text-[12px] text-text-muted">{ajuda}</p>}
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function Secao({ titulo, ajuda, children }: { titulo: string; ajuda?: string; children: React.ReactNode }) {
   return (
     <section className="mb-5 rounded-xl border border-border bg-surface p-5">

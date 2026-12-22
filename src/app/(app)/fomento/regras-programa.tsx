@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { createPortal } from "react-dom";
 import { CONVERSAO_WOW, type TipoPrograma } from "@/lib/plano-mestre";
 import { faltasParaGerar, normalizarRegras, type RegrasPrograma } from "@/lib/captacao";
 import { investimentoPadrao } from "@/lib/logica-planejamento";
@@ -18,6 +19,18 @@ const INSTRUMENTOS: { v: TipoPrograma; l: string }[] = [
 
 export type PlanoDoPrograma = { id: string; nome: string; is_base: boolean };
 
+type Aviso = { tipo: "salvando" | "salvo" | "erro"; texto: string };
+
+function AvisoSalvo({ aviso }: { aviso: Aviso }) {
+  const cor = aviso.tipo === "erro" ? "bg-danger-soft text-danger" : aviso.tipo === "salvo" ? "bg-success-soft text-success" : "bg-bg text-text-muted";
+  return (
+    <span role="status" className={`inline-flex w-fit shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ${cor}`}>
+      {aviso.tipo === "salvo" ? "✓ " : ""}
+      {aviso.texto}
+    </span>
+  );
+}
+
 /** Regras do programa usadas para gerar o plano dele a partir do plano base. */
 export function RegrasProgramaSection({
   programa,
@@ -31,7 +44,17 @@ export function RegrasProgramaSection({
   const router = useRouter();
   const [r, setR] = useState<RegrasPrograma>(() => normalizarRegras(programa.regras as Partial<RegrasPrograma>, programa.tipo));
   const [sujo, setSujo] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Aviso | null>(null);
+  // Campo mexido por último: o aviso de salvo aparece ao lado dele.
+  const [campo, setCampo] = useState<HTMLElement | null>(null);
+  const marcarCampo = (e: React.SyntheticEvent) => {
+    const alvo = (e.target as HTMLElement).closest("label");
+    if (alvo) setCampo(alvo);
+  };
+  const aviso = (error: string | null): Aviso =>
+    error
+      ? { tipo: "erro", texto: error }
+      : { tipo: "salvo", texto: `Salvo às ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }).replace(":", "h")}` };
   const [aberto, setAberto] = useState(false);
   const [salvando, iniciar] = useTransition();
   const [gerando, iniciarGerar] = useTransition();
@@ -48,18 +71,18 @@ export function RegrasProgramaSection({
   const salvar = () =>
     iniciar(async () => {
       const res = await salvarRegrasPrograma(programa.id, r);
-      setMsg(res.error ?? "Regras salvas.");
+      setMsg(aviso(res.error));
       if (!res.error) setSujo(false);
     });
   const gerar = () =>
     iniciarGerar(async () => {
       if (sujo) {
         const s = await salvarRegrasPrograma(programa.id, r);
-        if (s.error) return setMsg(s.error);
+        if (s.error) return setMsg(aviso(s.error));
         setSujo(false);
       }
       const res = await gerarPlanoDoPrograma(programa.id);
-      if (res.error) return setMsg(res.error);
+      if (res.error) return setMsg(aviso(res.error));
       if (res.planoId) router.push(`/planos/cenarios/${res.planoId}`);
     });
   // Salva sozinho 800 ms depois da última alteração (o "Novo plano" lê o que está gravado).
@@ -68,9 +91,9 @@ export function RegrasProgramaSection({
     if (!sujo) return;
     ultimo.current = r;
     const t = setTimeout(async () => {
-      setMsg("Salvando…");
+      setMsg({ tipo: "salvando", texto: "Salvando…" });
       const res = await salvarRegrasPrograma(programa.id, ultimo.current);
-      setMsg(res.error ?? "Regras salvas.");
+      setMsg(aviso(res.error));
       if (!res.error && ultimo.current === r) setSujo(false);
     }, 800);
     return () => clearTimeout(t);
@@ -91,7 +114,7 @@ export function RegrasProgramaSection({
           </span>
         </button>
         <div className="flex items-center gap-2">
-          {msg && <span className="text-[11px] text-text-muted">{msg}</span>}
+          {msg && <AvisoSalvo aviso={msg} />}
           {sujo && (
             <button type="button" onClick={salvar} disabled={salvando} className="rounded-lg bg-wine-deep px-3 py-1.5 text-[11.5px] font-medium text-white">
               {salvando ? "Salvando…" : "Salvar regras"}
@@ -111,7 +134,9 @@ export function RegrasProgramaSection({
       {faltas.length > 0 && <p className="mt-1 text-[11px] text-cream-deep">Para gerar o plano, falta: {faltas.join(", ")}.</p>}
 
       {aberto && (
-        <div className="mt-3 flex flex-col gap-3 text-[12.5px]">
+        <div className="mt-3 flex flex-col gap-3 text-[12.5px]" onChangeCapture={marcarCampo}>
+          <p className="text-[11.5px] text-text-muted">Estas regras se salvam sozinhas: o aviso aparece ao lado do campo que você mudar.</p>
+          {msg && campo && createPortal(<AvisoSalvo aviso={msg} />, campo)}
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             <label className="flex items-center gap-2">
               Instrumento

@@ -257,8 +257,10 @@ export function PainelProgramas({
   );
 }
 
-export function PainelIndicadores({ ind, anos }: { ind: Indicadores; anos?: IndicadorAno[] }) {
-  const itens: { rotulo: string; valor: string; nota?: string }[] = [
+/** `semResumo`: esconde os que a tela já mostra nos cartões de cima. */
+export function PainelIndicadores({ ind, anos, semResumo }: { ind: Indicadores; anos?: IndicadorAno[]; semResumo?: boolean }) {
+  const noResumo = ["Necessidade de caixa (sem programas)", "Resultado positivo a partir de", "Clientes pagando no fim", "Mensalidade média no fim"];
+  const todos: { rotulo: string; valor: string; nota?: string }[] = [
     { rotulo: "Necessidade de caixa (sem programas)", valor: ind.necessidadeCaixa > 0 ? brl(ind.necessidadeCaixa) : "não há" },
     { rotulo: "Resultado positivo a partir de", valor: ind.breakEven ? rotuloMes(ind.breakEven) : "não chega" },
     { rotulo: "MRR no fim", valor: brl(ind.mrrFim), nota: `ARR ${brl(ind.arrFim)}` },
@@ -291,6 +293,7 @@ export function PainelIndicadores({ ind, anos }: { ind: Indicadores; anos?: Indi
       nota: `≈ ${num(ind.consultorasNecessarias)} pessoa(s) em tempo integral (160 h)`,
     },
   ];
+  const itens = semResumo ? todos.filter((x) => !noResumo.includes(x.rotulo)) : todos;
   return (
     <div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
