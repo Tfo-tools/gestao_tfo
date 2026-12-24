@@ -1,6 +1,11 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { listarProximosEventos } from "@/lib/google-calendar";
 import { eventosIcloudTodasSocias } from "@/lib/agenda-icloud";
+import { anosDaJanela, conjuntoFeriados, diasUteisAte } from "@/lib/dias-uteis";
+
+/** Dias ÚTEIS de antecedência: a tarefa entra no resumo quando faltam no máximo isto até o prazo,
+ * pulando fim de semana e feriado — pra fim de semana ou ponte não atrasar a entrega. */
+const DIAS_UTEIS_ANTECEDENCIA = 3;
 
 /**
  * Agenda combinada: contato@ + agenda pessoal de qualquer sócia conectada, sem repetir compromisso.
@@ -104,6 +109,14 @@ export function horaLocal(iso: string) {
   return new Date(iso).toLocaleTimeString("pt-BR", { timeZone: FUSO, hour: "2-digit", minute: "2-digit" });
 }
 
+const DOW_CURTO = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+/** "seg 12/01" — dia da semana curto + dia/mês de uma data (AAAA-MM-DD), sem depender de fuso. */
+export function diaCurto(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  const [, mes, dia] = iso.slice(0, 10).split("-");
+  return `${DOW_CURTO[d.getUTCDay()]} ${dia}/${mes}`;
+}
+
 /** Hora local (São Paulo) em minutos desde meia-noite — pra decidir "já passou das 8h?". */
 export function minutoLocalAgora() {
   const [h, m] = new Date().toLocaleTimeString("pt-BR", { timeZone: FUSO, hour: "2-digit", minute: "2-digit", hour12: false }).split(":").map(Number);
@@ -119,7 +132,7 @@ function formatBRL(v: number) {
   return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
-export type Pendencia = { texto: string; venceHoje: boolean; quando: "atrasada" | "hoje" | "amanha"; /** Link curto que abre a tarefa no app (só tarefas). */ link?: string };
+export type Pendencia = { texto: string; venceHoje: boolean; quando: "atrasada" | "hoje" | "amanha" | "proximos"; /** Prazo (AAAA-MM-DD) — usado pra mostrar a data no bloco "Nos próximos dias". */ prazo?: string; /** Link curto que abre a tarefa no app (só tarefas). */ link?: string };
 
 export type PerfilFeed = { id: string; nome: string; papel: string };
 
@@ -153,9 +166,10 @@ export function linkCurtoTarefa(id: string): string {
   return `${urlBaseApp()}/t/${id.slice(0, 8)}`;
 }
 
-/** Contas e faturas de cartão que vencem hoje ou amanhã, e tarefas abertas até amanhã — inclusive as
- * atrasadas: tarefa não some do resumo enquanto não for concluída, só muda de bloco. Mesmo recorte do
- * cron diário de lembretes, pra entrar no resumo da manhã junto com a agenda. */
+/** Contas e faturas de cartão que vencem hoje ou amanhã, e tarefas abertas que vencem em até
+ * DIAS_UTEIS_ANTECEDENCIA dias úteis — inclusive as atrasadas: tarefa não some do resumo enquanto
+ * não for concluída, só muda de bloco. A antecedência conta em dias úteis (pula fim de semana e
+ * feriado), pra que uma tarefa de segunda já apareça na quarta/quinta anterior. */
 export async function carregarPendencias(filtro: FiltroPendencias = {}): Promise<Pendencia[]> {
   const incluirContas = filtro.contas ?? true;
   const incluirTarefas = filtro.tarefas ?? true;
@@ -164,12 +178,16 @@ export async function carregarPendencias(filtro: FiltroPendencias = {}): Promise
   const hoje = dataLocal(new Date().toISOString());
   const amanha = dataLocal(new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString());
   const dias = [hoje, amanha];
+  // Janela da busca em dias de calendário, folgada o bastante pra cobrir N dias úteis mesmo com
+  // feriado no meio — o corte exato por dia útil é feito abaixo, no laço. Contas seguem só hoje/amanhã.
+  const limite = dataLocal(new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString());
+  const feriados = conjuntoFeriados(anosDaJanela(hoje));
 
   const [{ data: despesas }, { data: parcelas }, { data: parcelasAtivo }, { data: tarefas }, { data: perfis }] = await Promise.all([
     supabase.from("despesas").select("descricao, valor_total, data_gasto").eq("comprovado", false).in("data_gasto", dias),
     supabase.from("despesa_parcelas").select("valor, data_prevista, despesas(descricao)").eq("status", "prevista").in("data_prevista", dias),
     supabase.from("ativo_parcelas").select("valor, data_prevista, ativos(descricao)").eq("status", "prevista").in("data_prevista", dias),
-    supabase.from("tarefas").select("id, titulo, prazo, responsavel_id, participantes, parent_id").neq("status", "feito").lte("prazo", amanha).order("prazo"),
+    supabase.from("tarefas").select("id, titulo, prazo, responsavel_id, participantes, parent_id").neq("status", "feito").lte("prazo", limite).order("prazo"),
     supabase.from("profiles").select("id, nome"),
   ]);
 
@@ -207,12 +225,15 @@ export async function carregarPendencias(filtro: FiltroPendencias = {}): Promise
     const mae = t.parent_id ? maes.get(t.parent_id as string) : undefined;
     if (t.parent_id && mae?.status === "feito") continue;
     const atrasada = t.prazo < hoje;
+    // Corte por dia útil: atrasada conta 0 (nunca some); a futura só entra faltando ≤ N dias úteis.
+    if (diasUteisAte(hoje, t.prazo as string, feriados) > DIAS_UTEIS_ANTECEDENCIA) continue;
     const diasAtraso = atrasada ? Math.round((new Date(`${hoje}T00:00:00Z`).getTime() - new Date(`${t.prazo}T00:00:00Z`).getTime()) / 86400000) : 0;
     const marca = atrasada ? ` (há ${diasAtraso} ${diasAtraso === 1 ? "dia" : "dias"})` : "";
     itens.push({
       texto: `✅ ${rotuloTarefa(t.titulo, mae?.titulo)}${quem ? ` — ${quem}` : ""}${marca}`,
       venceHoje: t.prazo === hoje,
-      quando: atrasada ? "atrasada" : t.prazo === hoje ? "hoje" : "amanha",
+      quando: atrasada ? "atrasada" : t.prazo === hoje ? "hoje" : t.prazo === amanha ? "amanha" : "proximos",
+      prazo: t.prazo as string,
       link: linkCurtoTarefa(t.id as string),
     });
   }
@@ -251,10 +272,17 @@ export function textoResumoHoje(eventos: EventoAgenda[], pendencias: Pendencia[]
   const atrasadas = pendencias.filter((p) => p.quando === "atrasada");
   const vencemHoje = pendencias.filter((p) => p.quando === "hoje");
   const vencemAmanha = pendencias.filter((p) => p.quando === "amanha");
+  const proximos = pendencias.filter((p) => p.quando === "proximos");
   const linha = (p: Pendencia) => (opcoes.comLinks && p.link ? `${p.texto}\n   ↳ ${p.link}` : p.texto);
+  // No bloco "Nos próximos dias" a data importa (ela ainda não vence hoje/amanhã), então entra "seg 12/01".
+  const linhaProx = (p: Pendencia) => {
+    const base = p.prazo ? `${p.texto} — ${diaCurto(p.prazo)}` : p.texto;
+    return opcoes.comLinks && p.link ? `${base}\n   ↳ ${p.link}` : base;
+  };
   if (atrasadas.length > 0) blocos.push(`⚠️ Atrasadas (ficam aqui até concluir):\n${atrasadas.map(linha).join("\n")}`);
   if (vencemHoje.length > 0) blocos.push(`Vence hoje:\n${vencemHoje.map(linha).join("\n")}`);
   if (vencemAmanha.length > 0) blocos.push(`Vence amanhã:\n${vencemAmanha.map(linha).join("\n")}`);
+  if (proximos.length > 0) blocos.push(`Nos próximos dias:\n${proximos.map(linhaProx).join("\n")}`);
 
   return blocos.join("\n\n");
 }

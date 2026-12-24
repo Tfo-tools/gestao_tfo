@@ -29,6 +29,20 @@ export type DadosFormulario = {
 
 const initialState: TarefaFormState = { error: null };
 
+const URL_RE = /(https?:\/\/[^\s]+)/g;
+/** Mostra o texto da descrição com URLs (http/https) clicáveis, abrindo em nova aba. */
+function comLinksClicaveis(texto: string) {
+  return texto.split(URL_RE).map((parte, i) =>
+    /^https?:\/\//.test(parte) ? (
+      <a key={i} href={parte} target="_blank" rel="noopener noreferrer" className="text-primary-deep underline break-words">
+        {parte}
+      </a>
+    ) : (
+      parte
+    ),
+  );
+}
+
 function fmt(iso: string) {
   return new Date(iso + "T00:00:00").toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 }
@@ -510,7 +524,7 @@ export function TarefaCard({
             </p>
           )}
 
-          {no.descricao && <p className="whitespace-pre-line text-[11px] text-text-muted">{no.descricao}</p>}
+          {no.descricao && <p className="whitespace-pre-line text-[11px] text-text-muted">{comLinksClicaveis(no.descricao)}</p>}
           <AnexosTarefa tarefaId={no.id} anexos={dados.anexos.get(no.id) ?? []} />
 
           {/* Prazo editável aqui mesmo (cliente pediu outra data): clicar na data abre o campo. */}
