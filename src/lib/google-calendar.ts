@@ -166,6 +166,16 @@ export async function cancelarEventoReuniao(googleEventId: string): Promise<void
 // dia inteiro). Sem convidados — é um lembrete, não uma reunião, então não dispara e-mail do Google.
 
 const TZ_SP = "America/Sao_Paulo";
+/** Aviso antecipado do vencimento, em minutos antes do evento do prazo (72h). O Google conta o
+ * lembrete a partir do INÍCIO do evento (9:00 do dia do prazo), então 72h = 3 dias antes às 9:00. */
+const AVISO_ANTES_MIN = 72 * 60;
+
+/** Soma `n` dias a uma data YYYY-MM-DD (UTC puro). Usado no fim exclusivo da barra de dia inteiro. */
+const somarDiaISO = (iso: string, n: number) => {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
 
 function corpoLembreteVencimento(titulo: string, data: string, descricao?: string) {
   return {
@@ -174,7 +184,8 @@ function corpoLembreteVencimento(titulo: string, data: string, descricao?: strin
     start: { dateTime: `${data}T09:00:00`, timeZone: TZ_SP },
     end: { dateTime: `${data}T09:30:00`, timeZone: TZ_SP },
     transparency: "transparent",
-    reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 0 }] },
+    // Dois avisos: um na hora (0) e um 72h antes — o antecipado ajuda a começar a tarefa a tempo.
+    reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 0 }, { method: "popup", minutes: AVISO_ANTES_MIN }] },
   };
 }
 
@@ -218,6 +229,66 @@ export async function atualizarEventoLembreteTarefa(
 }
 
 export async function removerEventoLembreteTarefa(eventId: string): Promise<void> {
+  const accessToken = await obterAccessTokenValido(null);
+  if (!accessToken) return;
+  await fetch(`${EVENTS_URL}/${eventId}`, { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } });
+}
+
+// ── Barra da tarefa (linha do tempo) ──────────────────────────────────────────────────────────
+// Evento de DIA INTEIRO que se estende do início da tarefa até o prazo — aparece como uma faixa no
+// topo do calendário, sem ocupar horário. "transparent" + dia inteiro: periodosOcupadosGoogle já
+// ignora os dois, então não conta como ocupado. Sem aviso próprio: quem avisa é o evento do prazo.
+// Google: no evento de dia inteiro, `end.date` é EXCLUSIVO — pra cobrir o dia do prazo, end = prazo+1.
+
+function corpoBarraTarefa(titulo: string, inicio: string, prazo: string, descricao?: string) {
+  return {
+    summary: `📌 ${titulo}`,
+    description: descricao ?? "Prazo em andamento — TFO-Gestão.",
+    start: { date: inicio },
+    end: { date: somarDiaISO(prazo, 1) },
+    transparency: "transparent",
+    reminders: { useDefault: false, overrides: [] },
+  };
+}
+
+/** Cria a barra (dia inteiro, início→prazo) na agenda compartilhada. Devolve o id ou null se o
+ * Google não está conectado ou recusou. */
+export async function criarEventoBarraTarefa(input: { titulo: string; inicio: string; prazo: string; descricao?: string }): Promise<string | null> {
+  const accessToken = await obterAccessTokenValido(null);
+  if (!accessToken) return null;
+  const resp = await fetch(EVENTS_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(corpoBarraTarefa(input.titulo, input.inicio, input.prazo, input.descricao)),
+  });
+  if (!resp.ok) {
+    console.error("Erro ao criar a barra da tarefa no Google Calendar:", await resp.text());
+    return null;
+  }
+  const evento = (await resp.json()) as { id: string };
+  return evento.id;
+}
+
+/** Atualiza título/datas da barra. Mesma semântica de atualizarEventoLembreteTarefa: "ok" | "sumiu"
+ * (apagada na mão, quem chama recria) | "erro" (transitório/sem conexão, não recria). */
+export async function atualizarEventoBarraTarefa(
+  eventId: string,
+  input: { titulo: string; inicio: string; prazo: string; descricao?: string },
+): Promise<"ok" | "sumiu" | "erro"> {
+  const accessToken = await obterAccessTokenValido(null);
+  if (!accessToken) return "erro";
+  const resp = await fetch(`${EVENTS_URL}/${eventId}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(corpoBarraTarefa(input.titulo, input.inicio, input.prazo, input.descricao)),
+  });
+  if (resp.ok) return "ok";
+  if (resp.status === 404 || resp.status === 410) return "sumiu";
+  console.error("Erro ao atualizar a barra da tarefa no Google Calendar:", await resp.text());
+  return "erro";
+}
+
+export async function removerEventoBarraTarefa(eventId: string): Promise<void> {
   const accessToken = await obterAccessTokenValido(null);
   if (!accessToken) return;
   await fetch(`${EVENTS_URL}/${eventId}`, { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } });
